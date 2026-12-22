@@ -132,18 +132,28 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## GitHub Actions APK Builds
 
-YouPrem includes a manual GitHub Actions workflow (`.github/workflows/build-apk.yml`) that builds a downloadable debug APK on GitHub-hosted `ubuntu-latest` runners.
+YouPrem uses a single GitHub Actions CI/CD workflow (`.github/workflows/build-apk.yml`) on `ubuntu-latest` runners to run Android unit tests and build a downloadable debug APK.
 
+### Automatic Builds
+- Every push to the **`main`** branch automatically triggers **Build YouPrem APK**.
+- Rapid pushes to `main` cancel superseded in-progress push builds via workflow concurrency control.
+- Unit tests (`:app:testDebugUnitTest`) must pass before the debug APK is assembled and uploaded.
+
+### Manual Builds
 1. Open the repository on GitHub and navigate to the **Actions** tab.
 2. Select **Build YouPrem APK** from the workflows list.
 3. Click **Run workflow**.
-4. Select the **`main`** branch.
-5. Wait for the **Assemble Debug APK** job to complete.
-6. Open the successful workflow run and download the **`YouPrem-Debug-APK`** artifact.
-7. Extract the downloaded `.zip` archive to retrieve the `.apk` file.
-8. Transfer and install the debug APK on your Android device (enable installing from unknown sources if prompted).
+4. Select the **`main`** branch and click **Run workflow**.
 
-> **Note:** The artifact is a **debug APK** intended for development and testing only—it is not a signed production release.
+### Downloading the APK
+1. Open a successful **Build YouPrem APK** workflow run.
+2. Download the **`YouPrem-Debug-APK`** artifact ZIP.
+3. Extract the archive to retrieve the `.apk` file and install it on your Android device (enable installing from unknown sources if prompted).
+
+> **Notes:**
+> - Artifacts are **debug APKs** intended for development and testing only—not signed production releases.
+> - Artifacts are retained for **14 days**.
+> - Automated GitHub Releases are not configured yet.
 
 ---
 

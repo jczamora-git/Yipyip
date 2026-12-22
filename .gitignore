@@ -1,0 +1,46 @@
+# Gradle
+.gradle/
+build/
+**/build/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Kotlin
+.kotlin/
+
+# Local machine configuration & credentials
+local.properties
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+.env
+*.pem
+*.key
+
+# Build outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Profiling, dumps, and logs
+*.hprof
+*.log
+hs_err_pid*
+
+# Temporary Kodok artifacts & caches
+.kodok/
+.cache/
+tmp/
+*.tmp
+
+# Keep Gradle Wrapper JAR tracked
+!gradle/wrapper/gradle-wrapper.jar

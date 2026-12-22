@@ -1,0 +1,14 @@
+package com.jeizi.youprem.feature.search
+
+import com.jeizi.youprem.data.local.WatchHistoryEntry
+import com.jeizi.youprem.data.model.VideoSummary
+
+data class SearchUiState(
+    val query: String = "",
+    val hasSearched: Boolean = false,
+    val isLoading: Boolean = false,
+    val results: List<VideoSummary> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
+    val recentlyWatched: List<WatchHistoryEntry> = emptyList(),
+    val errorMessage: String? = null
+)

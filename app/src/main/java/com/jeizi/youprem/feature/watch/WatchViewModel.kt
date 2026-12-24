@@ -57,14 +57,20 @@ data class WatchUiState(
 class WatchViewModel(
     initialVideoUrl: String,
     private val repository: ExtractorRepository,
-    private val savedVideosStore: SavedVideosStore? = null
+    private val savedVideosStore: SavedVideosStore? = null,
+    restoredDetails: VideoDetails? = null,
+    restoredSource: PlaybackSource? = null
 ) : ViewModel() {
+
+    private val hasRestoredSession = restoredDetails != null && restoredSource != null
 
     private val _uiState = MutableStateFlow(
         WatchUiState(
-            currentVideoUrl = initialVideoUrl,
-            isLoading = true,
-            isSaved = savedVideosStore?.isSaved(initialVideoUrl) == true
+            currentVideoUrl = restoredDetails?.url ?: initialVideoUrl,
+            isLoading = !hasRestoredSession,
+            details = restoredDetails,
+            playbackSource = restoredSource,
+            isSaved = savedVideosStore?.isSaved(restoredDetails?.url ?: initialVideoUrl) == true
         )
     )
     val uiState: StateFlow<WatchUiState> = _uiState.asStateFlow()
@@ -75,7 +81,9 @@ class WatchViewModel(
     private val replyJobs = mutableMapOf<String, Job>()
 
     init {
-        loadVideo(initialVideoUrl)
+        if (!hasRestoredSession) {
+            loadVideo(initialVideoUrl)
+        }
     }
 
     fun switchVideo(videoUrl: String) {
@@ -356,11 +364,19 @@ class WatchViewModel(
     class Factory(
         private val initialVideoUrl: String,
         private val repository: ExtractorRepository,
-        private val savedVideosStore: SavedVideosStore? = null
+        private val savedVideosStore: SavedVideosStore? = null,
+        private val restoredDetails: VideoDetails? = null,
+        private val restoredSource: PlaybackSource? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return WatchViewModel(initialVideoUrl, repository, savedVideosStore) as T
+            return WatchViewModel(
+                initialVideoUrl = initialVideoUrl,
+                repository = repository,
+                savedVideosStore = savedVideosStore,
+                restoredDetails = restoredDetails,
+                restoredSource = restoredSource
+            ) as T
         }
     }
 }

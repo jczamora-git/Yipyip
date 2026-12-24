@@ -8,6 +8,8 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.jeizi.youprem.core.network.NetworkModule
 import com.jeizi.youprem.data.local.FollowingStore
 import com.jeizi.youprem.data.local.InterestPreferencesStore
+import com.jeizi.youprem.data.local.LocalPlaylistsStore
+import com.jeizi.youprem.data.local.PlaybackPreferencesStore
 import com.jeizi.youprem.data.local.SavedVideosStore
 import com.jeizi.youprem.data.local.SearchHistoryStore
 import com.jeizi.youprem.data.local.WatchHistoryStore
@@ -24,6 +26,10 @@ class YouPremApplication : Application(), SingletonImageLoader.Factory {
         SavedVideosStore(this)
     }
 
+    val localPlaylistsStore: LocalPlaylistsStore by lazy {
+        LocalPlaylistsStore(this, savedVideosStore)
+    }
+
     val searchHistoryStore: SearchHistoryStore by lazy {
         SearchHistoryStore(this)
     }
@@ -38,6 +44,10 @@ class YouPremApplication : Application(), SingletonImageLoader.Factory {
 
     val followingStore: FollowingStore by lazy {
         FollowingStore(this)
+    }
+
+    val playbackPreferencesStore: PlaybackPreferencesStore by lazy {
+        PlaybackPreferencesStore(this)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

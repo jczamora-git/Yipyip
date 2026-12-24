@@ -75,7 +75,7 @@ fun PersonalizationSettingsScreen(
 
         YouPremFeatureCard(
             title = "Personalize Discover",
-            subtitle = "Choose topics and fine-tune what YouPrem explores.",
+            subtitle = "Choose topics and fine-tune what Yipyip explores.",
             onClick = onEditInterests,
             modifier = Modifier.padding(horizontal = 20.dp)
         )
@@ -91,10 +91,15 @@ fun PersonalizationSettingsScreen(
             YouPremSettingsTile(
                 icon = Icons.Default.Category,
                 title = "Interests",
-                value = when (prefs.selectedInterestIds.size) {
-                    0 -> "None selected"
-                    1 -> "1 selected"
-                    else -> "${prefs.selectedInterestIds.size} selected"
+                value = run {
+                    val interestCount = prefs.selectedInterestIds.size
+                    val topicCount = prefs.selectedSubtopicIds.size + prefs.totalCustomTopicsCount
+                    when {
+                        interestCount == 0 -> "None selected"
+                        topicCount > 0 -> "$interestCount · $topicCount topics"
+                        interestCount == 1 -> "1 selected"
+                        else -> "$interestCount selected"
+                    }
                 },
                 onClick = onEditInterests,
                 modifier = Modifier.weight(1f)

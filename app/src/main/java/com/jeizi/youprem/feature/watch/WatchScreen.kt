@@ -79,7 +79,8 @@ fun WatchScreen(
     viewModel: WatchViewModel,
     controller: YouPremPlayerController,
     onLeaveWatchPage: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onCreatorClick: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -97,22 +98,20 @@ fun WatchScreen(
 
     val atmosphereColor = rememberArtworkAtmosphereColor(state.details?.thumbnailUrl)
 
-    // Release the single session controller only when genuinely leaving Watch Page,
-    // never during Activity configuration changes (portrait <-> landscape fullscreen).
+    // Keep the Activity-scoped PlaybackSessionViewModel controller alive when minimizing
+    // back to other in-app screens so the floating mini-player continues playing smoothly.
+    // The TextureView is safely detached inside PlayerScreen's AndroidView disposal.
     DisposableEffect(activity) {
         onDispose {
             copyFeedbackJob?.cancel()
-            val changingConfig = activity?.isChangingConfigurations == true
-            if (!changingConfig) {
-                latestOnLeaveWatchPage()
-            }
         }
     }
 
-    // Pause current playback immediately while loading a newly selected Up Next video
-    // so old audio never plays over the loading spinner.
-    LaunchedEffect(state.isLoading) {
-        if (state.isLoading) {
+    // Pause current playback immediately while loading a DIFFERENT newly selected Up Next
+    // video so old audio never plays over the loading spinner. Never pause when restoring
+    // the exact video already active in the mini-player.
+    LaunchedEffect(state.isLoading, state.currentVideoUrl) {
+        if (state.isLoading && !controller.isSameActiveVideo(state.currentVideoUrl)) {
             controller.player.pause()
         }
     }
@@ -251,7 +250,8 @@ fun WatchScreen(
                                                 viewModel.toggleSaved()
                                             },
                                             onShare = { shareOriginalUrl(currentDetails) },
-                                            onCopyLink = { copyOriginalUrl(currentDetails) }
+                                            onCopyLink = { copyOriginalUrl(currentDetails) },
+                                            onCreatorClick = onCreatorClick
                                         )
                                     }
                                 }

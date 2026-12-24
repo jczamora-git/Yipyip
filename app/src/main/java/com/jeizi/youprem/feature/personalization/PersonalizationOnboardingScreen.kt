@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.TheaterComedy
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,17 +82,26 @@ import com.jeizi.youprem.core.design.AmoledBlack
 import com.jeizi.youprem.core.design.ElevatedSurface
 import com.jeizi.youprem.core.design.FloatingSurface
 import com.jeizi.youprem.core.design.PlayerLavender
+import com.jeizi.youprem.core.design.SheetSurface
 import com.jeizi.youprem.core.design.TextMuted
 import com.jeizi.youprem.core.design.TextPrimary
 import com.jeizi.youprem.core.design.TextSecondary
+import com.jeizi.youprem.core.design.YipyipLogo
 import com.jeizi.youprem.data.local.FollowingStore
 import com.jeizi.youprem.data.local.InterestPreferencesStore
+import com.jeizi.youprem.data.model.CreatorSummary
 import com.jeizi.youprem.data.model.FollowedCreator
 import com.jeizi.youprem.data.model.InterestCatalog
+
+enum class PersonalizationFlowMode {
+    INITIAL_ONBOARDING,
+    EDIT_PREFERENCES
+}
 
 private enum class OnboardingStep {
     WELCOME,
     INTERESTS,
+    FINE_TUNE,
     CREATORS,
     COMPLETE
 }
@@ -103,21 +113,120 @@ fun PersonalizationOnboardingScreen(
     creatorViewModel: CreatorDiscoveryViewModel,
     onSkip: () -> Unit,
     onComplete: () -> Unit,
-    onOpenChannel: (String) -> Unit
+    onOpenChannel: (String) -> Unit,
+    mode: PersonalizationFlowMode = PersonalizationFlowMode.INITIAL_ONBOARDING,
+    bottomInsetPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
+    val isEditMode = mode == PersonalizationFlowMode.EDIT_PREFERENCES
     val savedPrefs by interestStore.preferences.collectAsStateWithLifecycle()
     val followedCreators by followingStore.followed.collectAsStateWithLifecycle()
     val followedUrls by followingStore.followedUrls.collectAsStateWithLifecycle()
 
-    var currentStep by rememberSaveable { mutableStateOf(OnboardingStep.WELCOME) }
-    var selectedInterests by remember { mutableStateOf(savedPrefs.selectedInterestIds) }
-    var selectedSubtopics by remember { mutableStateOf(savedPrefs.selectedSubtopicIds) }
+    var currentStep by rememberSaveable(mode) {
+        mutableStateOf(if (isEditMode) OnboardingStep.INTERESTS else OnboardingStep.WELCOME)
+    }
+    var selectedInterestsList by rememberSaveable(mode) {
+        mutableStateOf(ArrayList(savedPrefs.selectedInterestIds))
+    }
+    var selectedSubtopicsList by rememberSaveable(mode) {
+        mutableStateOf(ArrayList(savedPrefs.selectedSubtopicIds))
+    }
+    var customTopicsMap by remember(mode) {
+        mutableStateOf(savedPrefs.customTopicsByInterest)
+    }
+    var stagedFollowUrls by rememberSaveable(mode) {
+        mutableStateOf(ArrayList<String>())
+    }
+    var stagedUnfollowUrls by rememberSaveable(mode) {
+        mutableStateOf(ArrayList<String>())
+    }
+    val stagedCreatorsByUrl = remember(mode) { mutableMapOf<String, CreatorSummary>() }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    val selectedInterests = remember(selectedInterestsList) { selectedInterestsList.toSet() }
+    val selectedSubtopics = remember(selectedSubtopicsList) { selectedSubtopicsList.toSet() }
+
+    val hasUnsavedChanges = isEditMode && (
+        selectedInterests != savedPrefs.selectedInterestIds ||
+            selectedSubtopics != savedPrefs.selectedSubtopicIds ||
+            customTopicsMap != savedPrefs.customTopicsByInterest ||
+            stagedFollowUrls.isNotEmpty() ||
+            stagedUnfollowUrls.isNotEmpty()
+        )
+
+    val effectiveFollowedUrls = remember(isEditMode, followedUrls, stagedFollowUrls, stagedUnfollowUrls) {
+        if (isEditMode) {
+            (followedUrls - stagedUnfollowUrls.toSet()) + stagedFollowUrls.toSet()
+        } else {
+            followedUrls
+        }
+    }
+    val effectiveFollowedCreators = remember(
+        isEditMode,
+        followedCreators,
+        stagedFollowUrls,
+        stagedUnfollowUrls,
+        stagedCreatorsByUrl.size
+    ) {
+        if (isEditMode) {
+            val remaining = followedCreators.filterNot { it.url in stagedUnfollowUrls }
+            val added = stagedFollowUrls.mapNotNull { url ->
+                stagedCreatorsByUrl[url]?.let { c ->
+                    FollowedCreator(
+                        id = c.id,
+                        url = c.url,
+                        name = c.name,
+                        avatarUrl = c.avatarUrl,
+                        subscriberCount = c.subscriberCount,
+                        description = c.description,
+                        followedAtMs = 0L
+                    )
+                }
+            }.filterNot { newC -> remaining.any { it.url == newC.url } }
+            added + remaining
+        } else {
+            followedCreators
+        }
+    }
+
+    fun handleStagedFollowToggle(creator: CreatorSummary) {
+        if (!isEditMode) {
+            creatorViewModel.toggleFollow(creator)
+            return
+        }
+        val url = creator.url
+        val originallyFollowed = url in followedUrls
+        val currentlyFollowed = url in effectiveFollowedUrls
+        if (currentlyFollowed) {
+            stagedFollowUrls = ArrayList(stagedFollowUrls.filterNot { it == url })
+            if (originallyFollowed && url !in stagedUnfollowUrls) {
+                stagedUnfollowUrls = ArrayList(stagedUnfollowUrls + url)
+            }
+        } else {
+            stagedUnfollowUrls = ArrayList(stagedUnfollowUrls.filterNot { it == url })
+            if (!originallyFollowed && url !in stagedFollowUrls) {
+                stagedCreatorsByUrl[url] = creator
+                stagedFollowUrls = ArrayList(stagedFollowUrls + url)
+            }
+        }
+    }
+
+    fun requestCancelEdit() {
+        if (hasUnsavedChanges) {
+            showDiscardDialog = true
+        } else {
+            onSkip()
+        }
+    }
 
     BackHandler {
         when (currentStep) {
             OnboardingStep.WELCOME -> onSkip()
-            OnboardingStep.INTERESTS -> currentStep = OnboardingStep.WELCOME
-            OnboardingStep.CREATORS -> currentStep = OnboardingStep.INTERESTS
+            OnboardingStep.INTERESTS -> {
+                if (isEditMode) requestCancelEdit() else currentStep = OnboardingStep.WELCOME
+            }
+            OnboardingStep.FINE_TUNE -> currentStep = OnboardingStep.INTERESTS
+            OnboardingStep.CREATORS -> currentStep = OnboardingStep.FINE_TUNE
             OnboardingStep.COMPLETE -> onComplete()
         }
     }
@@ -128,6 +237,7 @@ fun PersonalizationOnboardingScreen(
             .background(AmoledBlack)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .padding(bottom = bottomInsetPadding)
     ) {
         AnimatedContent(
             targetState = currentStep,
@@ -150,44 +260,94 @@ fun PersonalizationOnboardingScreen(
 
                 OnboardingStep.INTERESTS -> OnboardingInterestsStep(
                     selectedInterests = selectedInterests,
-                    selectedSubtopics = selectedSubtopics,
+                    isEditMode = isEditMode,
                     onToggleInterest = { id ->
-                        selectedInterests = if (id in selectedInterests) {
-                            val removedSubs = InterestCatalog.byId(id)?.subtopics?.map { it.id }?.toSet().orEmpty()
-                            selectedSubtopics = selectedSubtopics - removedSubs
-                            selectedInterests - id
+                        if (id in selectedInterests) {
+                            selectedInterestsList = ArrayList(selectedInterests - id)
                         } else {
-                            selectedInterests + id
+                            selectedInterestsList = ArrayList(selectedInterests + id)
                         }
                     },
-                    onToggleSubtopic = { subId ->
-                        selectedSubtopics = if (subId in selectedSubtopics) {
-                            selectedSubtopics - subId
-                        } else {
-                            selectedSubtopics + subId
-                        }
+                    onBack = {
+                        if (isEditMode) requestCancelEdit() else currentStep = OnboardingStep.WELCOME
                     },
-                    onBack = { currentStep = OnboardingStep.WELCOME },
                     onSkip = {
-                        interestStore.markSkipped()
-                        onSkip()
+                        if (isEditMode) {
+                            requestCancelEdit()
+                        } else {
+                            interestStore.markSkipped()
+                            onSkip()
+                        }
                     },
                     onContinue = {
-                        interestStore.saveSelections(selectedInterests, selectedSubtopics)
+                        currentStep = OnboardingStep.FINE_TUNE
+                    }
+                )
+
+                OnboardingStep.FINE_TUNE -> FineTuneTopicsStep(
+                    selectedInterests = selectedInterests,
+                    selectedSubtopics = selectedSubtopics,
+                    customTopicsByInterest = customTopicsMap,
+                    isEditMode = isEditMode,
+                    onToggleSubtopic = { subId ->
+                        selectedSubtopicsList = if (subId in selectedSubtopics) {
+                            ArrayList(selectedSubtopics - subId)
+                        } else {
+                            ArrayList(selectedSubtopics + subId)
+                        }
+                    },
+                    onAddCustomTopic = { interestId, topic ->
+                        val current = customTopicsMap[interestId].orEmpty()
+                        val exists = current.any { it.equals(topic, ignoreCase = true) }
+                        if (!exists && current.size < InterestPreferencesStore.MAX_CUSTOM_TOPICS_PER_INTEREST) {
+                            customTopicsMap = customTopicsMap + (interestId to (current + topic))
+                        }
+                    },
+                    onRemoveCustomTopic = { interestId, topic ->
+                        val updated = customTopicsMap[interestId].orEmpty()
+                            .filterNot { it.equals(topic, ignoreCase = true) }
+                        customTopicsMap = if (updated.isEmpty()) {
+                            customTopicsMap - interestId
+                        } else {
+                            customTopicsMap + (interestId to updated)
+                        }
+                    },
+                    onBack = { currentStep = OnboardingStep.INTERESTS },
+                    onSkip = {
+                        // Skip is optional and never clears saved/staged fine-tuned topics.
+                        currentStep = OnboardingStep.CREATORS
+                    },
+                    onContinue = {
                         currentStep = OnboardingStep.CREATORS
                     }
                 )
 
                 OnboardingStep.CREATORS -> OnboardingCreatorsStep(
                     selectedInterestIds = selectedInterests,
-                    followedCreators = followedCreators,
-                    followedUrls = followedUrls,
+                    selectedSubtopicIds = selectedSubtopics,
+                    customTopicsByInterest = customTopicsMap,
+                    followedCreators = effectiveFollowedCreators,
+                    followedUrls = effectiveFollowedUrls,
                     viewModel = creatorViewModel,
-                    onBack = { currentStep = OnboardingStep.INTERESTS },
+                    isEditMode = isEditMode,
+                    onToggleFollow = ::handleStagedFollowToggle,
+                    onBack = { currentStep = OnboardingStep.FINE_TUNE },
                     onOpenChannel = onOpenChannel,
                     onFinish = {
-                        interestStore.markCompleted(selectedInterests, selectedSubtopics)
-                        currentStep = OnboardingStep.COMPLETE
+                        if (isEditMode) {
+                            // Commit staged interests, subtopics, custom topics, and explicit
+                            // follow/unfollow deltas together without resetting onboarding.
+                            interestStore.saveSelections(selectedInterests, selectedSubtopics, customTopicsMap)
+                            val toFollow = stagedFollowUrls.mapNotNull { stagedCreatorsByUrl[it] }
+                            followingStore.commitFollowChanges(
+                                toFollow = toFollow,
+                                toUnfollowUrls = stagedUnfollowUrls.toSet()
+                            )
+                            onComplete()
+                        } else {
+                            interestStore.markCompleted(selectedInterests, selectedSubtopics, customTopicsMap)
+                            currentStep = OnboardingStep.COMPLETE
+                        }
                     }
                 )
 
@@ -198,6 +358,37 @@ fun PersonalizationOnboardingScreen(
                 )
             }
         }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            containerColor = SheetSurface,
+            title = {
+                Text("Discard changes?", color = TextPrimary, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "Your saved interests and followed creators will remain unchanged.",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onSkip()
+                    }
+                ) {
+                    Text("Discard", color = PlayerLavender, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("Keep editing", color = TextSecondary)
+                }
+            }
+        )
     }
 }
 
@@ -211,9 +402,17 @@ private fun OnboardingWelcomeStep(
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = 20.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            YipyipLogo(
+                color = PlayerLavender,
+                contentDescription = "Yipyip",
+                modifier = Modifier.size(22.dp)
+            )
             Text(
-                text = "YouPrem",
+                text = "Yipyip",
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontSize = 22.sp,
                     letterSpacing = (-0.5).sp
@@ -221,19 +420,12 @@ private fun OnboardingWelcomeStep(
                 color = TextPrimary,
                 fontWeight = FontWeight.ExtraBold
             )
-            Spacer(modifier = Modifier.width(5.dp))
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(PlayerLavender)
-            )
         }
 
         Spacer(modifier = Modifier.height(52.dp))
 
         Text(
-            text = "YOUR YOUPREM EXPERIENCE",
+            text = "YOUR YIPYIP EXPERIENCE",
             style = MaterialTheme.typography.labelMedium.copy(
                 fontSize = 11.sp,
                 letterSpacing = 1.6.sp
@@ -355,21 +547,15 @@ private fun AbstractWelcomeTile(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OnboardingInterestsStep(
     selectedInterests: Set<String>,
-    selectedSubtopics: Set<String>,
+    isEditMode: Boolean,
     onToggleInterest: (String) -> Unit,
-    onToggleSubtopic: (String) -> Unit,
     onBack: () -> Unit,
     onSkip: () -> Unit,
     onContinue: () -> Unit
 ) {
-    val selectedCategories = remember(selectedInterests) {
-        InterestCatalog.ALL_INTERESTS.filter { it.id in selectedInterests && it.subtopics.isNotEmpty() }
-    }
-
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -392,7 +578,7 @@ private fun OnboardingInterestsStep(
             }
             Spacer(modifier = Modifier.weight(1f))
             Text(
-                text = "STEP 01 / 02",
+                text = if (isEditMode) "EDIT · 01 / 03" else "STEP 01 / 03",
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontSize = 11.sp,
                     letterSpacing = 1.4.sp
@@ -412,7 +598,7 @@ private fun OnboardingInterestsStep(
             item(key = "header") {
                 Column(modifier = Modifier.padding(bottom = 8.dp)) {
                     Text(
-                        text = "What are you into?",
+                        text = if (isEditMode) "Refine your interests." else "What are you into?",
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontSize = 34.sp,
                             lineHeight = 38.sp,
@@ -423,7 +609,11 @@ private fun OnboardingInterestsStep(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Pick the things you never get tired of watching.",
+                        text = if (isEditMode) {
+                            "Choose what you'd like to see more of."
+                        } else {
+                            "Pick the things you never get tired of watching."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
@@ -451,52 +641,6 @@ private fun OnboardingInterestsStep(
                 }
             }
 
-            if (selectedCategories.isNotEmpty()) {
-                item(key = "subtopics_header") {
-                    Column(modifier = Modifier.padding(top = 14.dp)) {
-                        Text(
-                            text = "Fine-tune topics (optional)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Pick specific subtopics inside your selected interests.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                }
-
-                items(selectedCategories, key = { "subs_${it.id}" }) { category ->
-                    Column(modifier = Modifier.padding(top = 6.dp)) {
-                        Text(
-                            text = category.label.uppercase(),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 11.sp,
-                                letterSpacing = 1.2.sp
-                            ),
-                            color = PlayerLavender,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            category.subtopics.forEach { sub ->
-                                YouPremSelectionPill(
-                                    label = sub.label,
-                                    selected = sub.id in selectedSubtopics,
-                                    onClick = { onToggleSubtopic(sub.id) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             item(key = "bottom_spacer") { Spacer(modifier = Modifier.height(16.dp)) }
         }
 
@@ -517,7 +661,7 @@ private fun OnboardingInterestsStep(
                 contentAlignment = Alignment.Center
             ) {
                 TextButton(onClick = onSkip) {
-                    Text("Skip for now", color = TextSecondary)
+                    Text(if (isEditMode) "Cancel" else "Skip for now", color = TextSecondary)
                 }
             }
         }
@@ -527,9 +671,13 @@ private fun OnboardingInterestsStep(
 @Composable
 private fun OnboardingCreatorsStep(
     selectedInterestIds: Set<String>,
+    selectedSubtopicIds: Set<String>,
+    customTopicsByInterest: Map<String, List<String>>,
     followedCreators: List<FollowedCreator>,
     followedUrls: Set<String>,
     viewModel: CreatorDiscoveryViewModel,
+    isEditMode: Boolean,
+    onToggleFollow: (CreatorSummary) -> Unit,
     onBack: () -> Unit,
     onOpenChannel: (String) -> Unit,
     onFinish: () -> Unit
@@ -541,9 +689,16 @@ private fun OnboardingCreatorsStep(
         chosen.ifEmpty { InterestCatalog.ALL_INTERESTS.take(2) }
     }
 
-    LaunchedEffect(availableTabs) {
+    LaunchedEffect(selectedSubtopicIds, customTopicsByInterest) {
+        viewModel.updateDraftTopics(selectedSubtopicIds, customTopicsByInterest)
+    }
+
+    LaunchedEffect(availableTabs, selectedSubtopicIds, customTopicsByInterest) {
+        viewModel.updateDraftTopics(selectedSubtopicIds, customTopicsByInterest)
         if (state.activeCategoryId == null || availableTabs.none { it.id == state.activeCategoryId }) {
             availableTabs.firstOrNull()?.let { viewModel.loadSuggestionsForInterest(it.id) }
+        } else if (state.searchQuery.isBlank() && state.creators.isEmpty()) {
+            state.activeCategoryId?.let { viewModel.loadSuggestionsForInterest(it, state.activeTopicFilterId) }
         }
     }
 
@@ -569,7 +724,7 @@ private fun OnboardingCreatorsStep(
             }
             Spacer(modifier = Modifier.weight(1f))
             Text(
-                text = "STEP 02 / 02",
+                text = if (isEditMode) "EDIT · 03 / 03" else "STEP 03 / 03",
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontSize = 11.sp,
                     letterSpacing = 1.4.sp
@@ -581,7 +736,7 @@ private fun OnboardingCreatorsStep(
 
         Column(modifier = Modifier.padding(horizontal = 20.dp)) {
             Text(
-                text = "Find your people.",
+                text = "Choose your creators.",
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontSize = 34.sp,
                     lineHeight = 38.sp,
@@ -592,7 +747,7 @@ private fun OnboardingCreatorsStep(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Follow creators locally. No YouTube account required.",
+                text = "Find channels worth following.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
             )
@@ -670,6 +825,19 @@ private fun OnboardingCreatorsStep(
                     }
                 }
             }
+
+            if (state.topicFilters.isNotEmpty() && state.searchQuery.isBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.topicFilters, key = { it.id }) { filter ->
+                        YouPremSelectionPill(
+                            label = filter.label,
+                            selected = state.activeTopicFilterId == filter.id,
+                            onClick = { viewModel.selectTopicFilter(filter.id) }
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -696,6 +864,14 @@ private fun OnboardingCreatorsStep(
                     )
                 }
 
+                state.emptyTopicMessage != null && state.creators.isEmpty() -> {
+                    YouPremEmptyState(
+                        icon = Icons.Default.Search,
+                        title = state.emptyTopicMessage.orEmpty(),
+                        subtitle = "Try searching manually or selecting another topic."
+                    )
+                }
+
                 state.creators.isEmpty() -> {
                     YouPremEmptyState(
                         icon = Icons.Default.Search,
@@ -713,9 +889,44 @@ private fun OnboardingCreatorsStep(
                             YouPremCreatorRow(
                                 creator = creator,
                                 isFollowing = creator.url in followedUrls,
-                                onToggleFollow = { viewModel.toggleFollow(creator) },
+                                onToggleFollow = { onToggleFollow(creator) },
                                 onClick = { onOpenChannel(creator.url) }
                             )
+                        }
+
+                        if (state.hasMore || state.isLoadingMore) {
+                            item(key = "load_more_creators") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (state.isLoadingMore) {
+                                        CircularProgressIndicator(
+                                            color = PlayerLavender,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(FloatingSurface)
+                                                .clickable(onClick = viewModel::loadMore)
+                                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "Load more",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = PlayerLavender,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -788,10 +999,10 @@ private fun OnboardingCreatorsStep(
             }
 
             YouPremPrimaryButton(
-                text = "Finish setup",
+                text = if (isEditMode) "Save Changes" else "Finish setup",
                 onClick = onFinish
             )
-            if (followedCreators.isEmpty()) {
+            if (!isEditMode && followedCreators.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
@@ -851,7 +1062,7 @@ private fun OnboardingCompleteStep(
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Your YouPrem experience starts with what you love.",
+            text = "Your Yipyip experience starts with what you love.",
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary,
             textAlign = TextAlign.Center
@@ -883,7 +1094,7 @@ private fun OnboardingCompleteStep(
 
         Spacer(modifier = Modifier.weight(1f))
         YouPremPrimaryButton(
-            text = "Explore YouPrem",
+            text = "Explore Yipyip",
             onClick = onExplore
         )
     }

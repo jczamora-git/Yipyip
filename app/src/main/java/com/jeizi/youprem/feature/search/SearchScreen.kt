@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -61,6 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -96,6 +99,7 @@ fun SearchScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
     val fieldInteraction = remember { MutableInteractionSource() }
+    val focusRequester = remember { FocusRequester() }
     val isFieldFocused by fieldInteraction.collectIsFocusedAsState()
     var showClearWatchHistoryDialog by remember { mutableStateOf(false) }
 
@@ -185,7 +189,9 @@ fun SearchScreen(
                             viewModel.submitSearch()
                         }
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
                 )
             }
             if (state.query.isNotEmpty()) {
@@ -210,6 +216,7 @@ fun SearchScreen(
         val contentMode = when {
             state.isLoading -> "loading"
             state.errorMessage != null -> "error"
+            !state.hasSearched && state.query.isNotBlank() -> "suggestions"
             !state.hasSearched -> "discovery"
             state.results.isEmpty() -> "empty"
             else -> "results"
@@ -260,6 +267,90 @@ fun SearchScreen(
                             )
                         ) {
                             Text("Retry", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                "suggestions" -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp)
+                    ) {
+                        if (state.isLoadingSuggestions && state.suggestions.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = PlayerLavender,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else if (state.suggestions.isEmpty()) {
+                            Text(
+                                text = "No suggestions available.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp)
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 116.dp)
+                            ) {
+                                items(
+                                    items = state.suggestions,
+                                    key = { "suggestion_${it.lowercase()}" }
+                                ) { suggestion ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                keyboardController?.hide()
+                                                viewModel.searchWithQuery(suggestion)
+                                            }
+                                            .padding(start = 8.dp, end = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = null,
+                                            tint = TextMuted,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(14.dp))
+                                        Text(
+                                            text = suggestion,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                viewModel.fillQueryFromSuggestion(suggestion)
+                                                focusRequester.requestFocus()
+                                                keyboardController?.show()
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.NorthWest,
+                                                contentDescription = "Use suggestion $suggestion",
+                                                tint = TextMuted,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

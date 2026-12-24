@@ -10,9 +10,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +49,10 @@ fun DiscoverVideoShelf(
     onVideoClick: (VideoSummary) -> Unit,
     subtitle: String? = null,
     onSeeAll: (() -> Unit)? = null,
+    hasMore: Boolean = false,
+    isLoadingMore: Boolean = false,
+    loadMoreError: Boolean = false,
+    onLoadMore: (() -> Unit)? = null,
     progressByUrl: Map<String, Float> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
@@ -56,9 +67,17 @@ fun DiscoverVideoShelf(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
+        val headerSeeAll = if (onLoadMore == null) onSeeAll else null
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (headerSeeAll != null) {
+                        Modifier.clickable(onClick = headerSeeAll)
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(horizontal = 20.dp),
             verticalAlignment = Alignment.Bottom
         ) {
@@ -81,17 +100,32 @@ fun DiscoverVideoShelf(
                     )
                 }
             }
-            if (onSeeAll != null) {
-                Text(
-                    text = "See all",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = PlayerLavender,
-                    fontWeight = FontWeight.SemiBold,
+            val moreAction = onLoadMore ?: onSeeAll
+            val showMoreIcon = (onLoadMore != null && (hasMore || isLoadingMore || loadMoreError)) ||
+                (onLoadMore == null && onSeeAll != null)
+            if (showMoreIcon && moreAction != null) {
+                androidx.compose.foundation.layout.Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onSeeAll)
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !isLoadingMore, onClick = moreAction),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isLoadingMore) {
+                        CircularProgressIndicator(
+                            color = PlayerLavender,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (loadMoreError) Icons.Default.Refresh else Icons.Default.ChevronRight,
+                            contentDescription = if (loadMoreError) "Retry loading more videos" else "Load more videos",
+                            tint = PlayerLavender,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -103,7 +137,7 @@ fun DiscoverVideoShelf(
         ) {
             items(
                 items = videos,
-                key = { "${title}_${it.url}" }
+                key = { "${title}_${it.id.ifBlank { it.url }}" }
             ) { video ->
                 val progress = progressByUrl[video.url]
                 if (progress != null) {

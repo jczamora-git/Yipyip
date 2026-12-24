@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -73,6 +74,13 @@ fun FeaturedHeroCarousel(
     if (videos.isEmpty()) return
 
     val pagerState = rememberPagerState(pageCount = { videos.size })
+
+    // Keep pager index valid when list changes; reset to 0 only when the hero set rotates.
+    LaunchedEffect(videos.map { it.id.ifBlank { it.url } }) {
+        if (videos.isNotEmpty()) {
+            pagerState.scrollToPage(0)
+        }
+    }
 
     Box(
         modifier = modifier

@@ -30,13 +30,20 @@ object HlsRuntimeCompat {
             )
             true
         }.getOrElse { error ->
-            Log.w(
-                COMPAT_TAG,
+            logWarn(
                 "HLS disabled for this runtime due to Media3 MediaChunk mismatch: ${error.javaClass.simpleName}"
             )
             false
         }
-        Log.d(COMPAT_TAG, "HlsRuntimeCompat.isHlsSupported=$supported")
+        logDebug("HlsRuntimeCompat.isHlsSupported=$supported")
         supported
+    }
+
+    private fun logWarn(message: String) {
+        runCatching { Log.w(COMPAT_TAG, message) }
+    }
+
+    private fun logDebug(message: String) {
+        runCatching { Log.d(COMPAT_TAG, message) }
     }
 }

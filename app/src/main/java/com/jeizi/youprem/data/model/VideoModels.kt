@@ -31,7 +31,8 @@ data class VideoSummary(
     val durationSeconds: Long,
     val viewCount: Long,
     val uploadedText: String?,
-    val isLive: Boolean
+    val isLive: Boolean,
+    val uploadTimestampMs: Long? = null
 )
 
 data class VideoStreamFormat(
@@ -148,3 +149,10 @@ sealed interface ExtractorResult<out T> {
     data class Success<T>(val data: T) : ExtractorResult<T>
     data class Failure(val error: ExtractorError) : ExtractorResult<Nothing>
 }
+
+data class TrendingKioskPage(
+    val kioskId: String,
+    val videos: List<VideoSummary>,
+    val nextPage: Page? = null,
+    val countryCode: String? = null
+)

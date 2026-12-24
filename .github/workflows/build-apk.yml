@@ -1,4 +1,4 @@
-name: Build YouPrem APK
+name: Yipyip Android CI
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - name: Checkout YouPrem source
+      - name: Checkout Yipyip source
         uses: actions/checkout@v6
 
       - name: Set up JDK 21
@@ -40,13 +40,24 @@ jobs:
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Assemble YouPrem Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
-
-      - name: Upload YouPrem APK
+      - name: Upload unit test reports on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: YouPrem-Debug-APK
+          name: unit-test-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Assemble Yipyip Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Upload Yipyip Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Yipyip-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

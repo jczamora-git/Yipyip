@@ -1,225 +1,136 @@
-# YouPrem
+<p align="center">
+  <img src="branding/yipyip-logo.svg" alt="Yipyip Logo" width="84" />
+</p>
 
-A modern, customizable Android video-streaming experience built with Kotlin and Jetpack Compose.
+<h1 align="center">Yipyip</h1>
 
-**Brand:** YouPrem  
-**Developer / Publisher:** Jeizi Productions
+<p align="center">
+  <strong>Watch your way.</strong><br />
+  An independent, open-source, local-first Android video experience.
+</p>
 
----
-
-## Project Introduction
-
-YouPrem is an independently developed Android video client featuring a cinematic AMOLED dark interface, local-first personalization, and public video discovery powered by NewPipeExtractor and AndroidX Media3 ExoPlayer.
-
-The visual experience is inspired by modern media applications while maintaining its own distinct YouPrem identity. All personalization preferences, followed creators, saved videos, search history, and watch history are stored locally on the device without requiring Google or YouTube authentication.
-
-> YouPrem is an independent project and is not an official YouTube client or affiliated with YouTube or Google.
-
----
-
-## Key Features
-
-### Video Discovery
-- **Discover homepage** with an editorial, artwork-driven AMOLED dark aesthetic
-- **Featured hero carousel** with swipeable slides, dynamic `FEATURED FOR YOU` / `FEATURED` labeling, and quick save/watch actions
-- **Interest-based discovery** with dynamic category pills and topic shelves tailored to saved interests and subtopics
-- **From Your Creators** shelf fetching public uploads from locally followed channels with bounded concurrency and caching
-- **Continue Watching** shelf surfacing unfinished local playback entries with progress indicators
-- **Explore Beyond Your Interests** / **Trending Now** general discovery fallback
-- **Search** with recent searches, category exploration chips, and real extracted video results
-- **Horizontal video shelves** reusing square-silhouette 16:9 thumbnail cards
-
-### Personalization
-- **Interest selection onboarding** offered once on first launch (skippable)
-- **Creator discovery** using real public YouTube channel search
-- **Local Follow / Unfollow** completely independent from YouTube account subscriptions
-- **Following tab** displaying locally followed creators and linking to channel screens
-- **Editable personalization settings** for updating interests, subtopics, and followed creators without restarting the app
-
-### Video Playback
-- **Integrated Watch Page** with ambient artwork atmosphere and automatic inline playback
-- **Landscape fullscreen** mode with system bar handling and preserved playback session across rotation
-- **AndroidX Media3 ExoPlayer** with single authoritative `PlaybackSessionViewModel` controller
-- **Quality selection** across available adaptive and progressive streams
-- **Original audio preference** prioritizing `ORIGINAL` audio tracks when available
-- **Subtitle selection** when captions are extracted
-- **Playback speed controls** (0.5x – 2.0x)
-- **Video resizing** (Fit, Fill, Zoom)
-- **Double-tap seeking** (10 seconds backward/forward with visual feedback)
-- **Long-press temporary 2x speed** gesture
-- **Drag-down 2x speed lock and unlock** gestures
-- **Touch lock** overlay
-- **HTTP 403 recovery** with one-attempt URL refresh followed by one-shot fallback to a distinct supported stream format
-- **Minimal initial loading** showing only a centered lavender spinner until the first frame renders, with tap-to-toggle controls and 3-second auto-hide while playing
-
-### Video Information
-- **Channel screen & header** with avatars, banners, subscriber counts, and video uploads
-- **Rich video descriptions** formatted cleanly via an About bottom sheet
-- **Comments and replies** loaded lazily with pagination support
-- **Related videos / Up Next** horizontal shelf inside the Watch Page
-
-### Local Features
-- **Saved videos** persisted locally in the Library tab
-- **Recent searches** stored separately with individual removal and clear-all
-- **Recently Watched / local watch history** displayed reactively in Search with playback progress indicators, individual removal, and confirmation-gated clear-all
-- **Resume playback** from saved positions for unfinished non-live videos
-- **Offline persistence** of interests, followed creators, saved videos, search history, and watch history
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/Android-API%2026%2B-3DDC84?logo=android&logoColor=white" />
+  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white" />
+  <img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-B8A9F0" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-1.0.0-19191E" />
+  <a href="https://github.com/jczamora-git/Yipyip/actions/workflows/build-apk.yml">
+    <img alt="Yipyip Android CI" src="https://github.com/jczamora-git/Yipyip/actions/workflows/build-apk.yml/badge.svg" />
+  </a>
+</p>
 
 ---
+
+## About Yipyip
+
+**Yipyip** (developed by **Jeizi Productions**) is an open-source Android video application built with Kotlin, Jetpack Compose, AndroidX Media3 ExoPlayer, and NewPipeExtractor. It focuses on a calm, AMOLED-first interface, local-first personalization without requiring a Google or YouTube account, and intuitive playback controls.
+
+- **Application ID**: `com.jeiziproductions.yipyip`
+- **Version**: `1.0.0` (`versionCode = 2`)
+- **License**: GNU GPL-3.0-or-later
+
+## Features
+
+- **Discover & Personalization**
+  - Featured cinematic hero carousel with rotation
+  - In-place interest category filtering (`For You` and selected interests)
+  - Local-first recommendation scoring using interests, subtopics, custom topics, followed creators, and watch history
+  - **Your Favorites** — vertically stacked horizontal video shelves for up to **5 pinned creators**
+  - **From Your Creators** — latest uploads aggregated across all followed creators
+  - **Trending Now** — category-specific non-live trending feeds (Music, Gaming, Movies, Podcasts) with a dedicated horizontal Trending page
+  - Pull-to-refresh and progressive horizontal `More` loading
+- **Search 2.0**
+  - Live debounced YouTube auto-suggestions via `NewPipeExtractor` (`SuggestionExtractor`)
+  - Bounded in-memory suggestion cache and stale-request protection
+  - Recent Searches, Recently Watched shelf, and Explore Categories
+- **Creators & Library**
+  - Immersive Creator Profiles with chronological monthly horizontal video shelves, Shorts, Playlists, and About tabs
+  - Local Follow/Unfollow and Pin/Unpin (up to 5 favorites) synced across Discover, Your Creators, and Creator Profiles
+  - Horizontal-first **Library** with Your Creators, Your Playlists (Watch Later + custom playlists), Recently Saved, and Watch History
+- **Player 2.0 & Gestures**
+  - Minimal portrait player (no duplicate title, single center Play/Pause, compact timeline, bottom-edge progress indicator)
+  - Cloudstream-inspired landscape fullscreen player (top title + quality/audio summary, Lock, Fit/Fill/Zoom, unified staged **Playback Settings** with Apply/Cancel, right-edge **Up Next** drawer, and Help `?` button)
+  - Fullscreen gesture state machine: left vertical swipe (**Brightness**), right vertical swipe (**Volume**), hold (**2× speed**), hold + drag down (**Pin 2×**), hold + drag sideways (**Precise Seeking**)
+  - **Live Frame Scrubbing** via throttled ExoPlayer seeking on the existing `TextureView`
+  - **Mini Cinema Strip** — floating live 16:9 mini-player above the dock with seamless playback restoration
+  - **Background Audio Playback** — native Android foreground service using framework `MediaSession` & `Notification.MediaStyle` (with runtime capability detection for preview hosts)
+- **Onboarding & Guides**
+  - Three-screen cinematic **App Onboarding** (with existing-user protection and **Replay App Introduction**)
+  - Three-step **Personalization Onboarding & Edit Preferences** (Interests → Fine-tune Topics + custom topics → Video-first Creator Discovery with Load More)
+  - Fullscreen 3-slide **Player Guide** overlay + dedicated **Player Guide** and **Explore Yipyip** reference pages
+
+> **Note**: Picture-in-Picture (PiP), offline video downloading, and account/cloud sync are not implemented in v1.0.0. Background media notifications and lock-screen controls require verification in a standalone installed APK.
+
+## Screenshots
+
+Screenshots will be added here prior to or alongside the first GitHub Release:
+
+- `Discover` — *Coming soon*
+- `Search` — *Coming soon*
+- `Creator Profile` — *Coming soon*
+- `Library` — *Coming soon*
+- `Video Player` — *Coming soon*
+- `Yipyip Hub` — *Coming soon*
+
+## Installation
+
+Official signed APK downloads will be published on **[GitHub Releases](https://github.com/jczamora-git/Yipyip/releases)** once the first release is tagged and uploaded.
+
+In the meantime, you can build from source or inspect CI debug artifacts from **[GitHub Actions](https://github.com/jczamora-git/Yipyip/actions)**. *(Debug artifacts are for testing and are not signed production releases.)*
+
+## Build from Source
+
+### Requirements
+
+- **Android Studio** (compatible with AGP `9.5.2`)
+- **JDK 21** (Kotlin JVM toolchain `21`)
+- **Android SDK** (`compileSdk = 36`, `targetSdk = 36`, `minSdk = 26`)
+- **Gradle Wrapper**: `9.9.1` (included in repository)
+
+### Steps
+
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/jczamora-git/Yipyip.git
+   cd Yipyip
+   ```
+2. Open the project in Android Studio (or configure your local Android SDK path in `local.properties` — **do not commit `local.properties`**).
+3. Run unit tests:
+   ```bash
+   ./gradlew :app:testDebugUnitTest --no-daemon
+   ```
+4. Assemble the Debug APK:
+   ```bash
+   ./gradlew :app:assembleDebug --no-daemon
+   ```
+
+## Release Signing
+
+Release keystores and passwords must **never** be committed to the repository. For future signed release builds, store signing credentials in local environment variables or encrypted GitHub Actions Secrets and keep a single permanent signing identity for `com.jeiziproductions.yipyip` so updates install cleanly.
 
 ## Technology Stack
 
-- **Language:** Kotlin `2.4.21` (JDK `21` toolchain, Java `17` bytecode compatibility)
-- **UI:** Jetpack Compose (BOM `2025.05.00`) + Material 3 (`1.3.2`) + Material Icons Extended
-- **Navigation:** Navigation Compose (`2.9.0`)
-- **Architecture:** MVVM + Repository (`ViewModel`, `StateFlow`, Kotlin Coroutines `1.10.2`)
-- **Playback:** AndroidX Media3 / ExoPlayer (`1.7.1`) — `exoplayer`, `dash`, `hls`, `datasource-okhttp`, `ui`
-- **Extraction:** [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (`v0.27.2` via JitPack)
-- **Networking:** OkHttp (`4.12.0`) shared across NewPipeExtractor, Media3, and Coil
-- **Images:** Coil 3 (`3.3.0`) with OkHttp network fetcher
-- **Local Storage:** Android `SharedPreferences` with JSON serialization (zero external database dependencies)
-- **Desugaring:** `com.android.tools:desugar_jdk_libs_nio:2.1.5`
-- **Build System:** Gradle `9.9.1` (Kotlin DSL) & Android Gradle Plugin `9.5.2`
+- **Language**: Kotlin `2.4.21` & Coroutines `1.10.2`
+- **UI**: Jetpack Compose (BOM `2025.05.00`), Material 3 (`1.3.2`), Navigation Compose (`2.9.0`)
+- **Playback Engine**: AndroidX Media3 ExoPlayer (`1.7.1`, DASH / HLS / OkHttp DataSource / UI)
+- **Content & Stream Extraction**: NewPipeExtractor (`v0.27.2`, `GPL-3.0-or-later`)
+- **Networking & Images**: OkHttp (`4.12.0`), Coil (`3.3.0`)
+- **Typography**: Inter Font Family (`v4.1`, SIL Open Font License 1.1)
 
----
+> **Technical distinction**: **NewPipeExtractor** handles video metadata, discovery, search suggestions, and stream extraction. **AndroidX Media3 ExoPlayer** handles actual video and audio playback.
 
-## Getting Started
+## License
 
-### Requirements
-- **JDK:** JDK 21 (project uses `jvmToolchain(21)` with Java 17 source/target compatibility)
-- **Android SDK:** `compileSdk 36`, `targetSdk 36`, `minSdk 26` (Android 8.0+)
-- **Application ID / Namespace:** `com.jeizi.youprem`
-- **App Module:** `:app`
+Yipyip's original source code is licensed under the **[GNU General Public License v3.0 or later (GPL-3.0-or-later)](LICENSE)**. Distributed binaries and modified versions must comply with the terms of the GPL-3.0-or-later license.
 
-### Clone the Repository
-```bash
-git clone https://github.com/jczamora-git/YouPrem-App.git
-cd YouPrem-App
-```
+See **[NOTICE.md](NOTICE.md)** for full third-party license notices and acknowledgments.
 
-### Open in Android Studio
-1. Launch Android Studio and choose **Open**.
-2. Select the cloned `YouPrem-App` directory (the folder containing `settings.gradle.kts`).
-3. Ensure Android Studio's Gradle JDK is set to **JDK 21**.
-4. Let Gradle sync dependencies and download Android SDK components if prompted.
+## Credits
 
-### Build Using the Gradle Wrapper
-Ensure `ANDROID_HOME` is set or create a local `local.properties` file pointing to your Android SDK (`sdk.dir=...`).
+- **Jeizi Productions** — Project development and design
+- **TeamNewPipe & Contributors** — **NewPipeExtractor** core extraction technology (`GPL-3.0-or-later`)
+- **Mochy Music** — Design and user-experience inspiration *(independent project; no affiliation or endorsement)*
 
-**macOS / Linux:**
-```bash
-chmod +x ./gradlew
-./gradlew :app:assembleDebug
-```
+## Disclaimer
 
-**Windows (PowerShell):**
-```powershell
-.\gradlew.bat :app:assembleDebug
-```
-
-### Install the Debug APK
-The debug APK is generated at:
-```text
-app/build/outputs/apk/debug/app-debug.apk
-```
-
-Install onto a connected device or emulator with:
-```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
----
-
-## GitHub Actions APK Builds
-
-YouPrem uses a single GitHub Actions CI/CD workflow (`.github/workflows/build-apk.yml`) on `ubuntu-latest` runners to run Android unit tests and build a downloadable debug APK.
-
-### Automatic Builds
-- Every push to the **`main`** branch automatically triggers **Build YouPrem APK**.
-- Rapid pushes to `main` cancel superseded in-progress push builds via workflow concurrency control.
-- Unit tests (`:app:testDebugUnitTest`) must pass before the debug APK is assembled and uploaded.
-
-### Manual Builds
-1. Open the repository on GitHub and navigate to the **Actions** tab.
-2. Select **Build YouPrem APK** from the workflows list.
-3. Click **Run workflow**.
-4. Select the **`main`** branch and click **Run workflow**.
-
-### Downloading the APK
-1. Open a successful **Build YouPrem APK** workflow run.
-2. Download the **`YouPrem-Debug-APK`** artifact ZIP.
-3. Extract the archive to retrieve the `.apk` file and install it on your Android device (enable installing from unknown sources if prompted).
-
-> **Notes:**
-> - Artifacts are **debug APKs** intended for development and testing only—not signed production releases.
-> - Artifacts are retained for **14 days**.
-> - Automated GitHub Releases are not configured yet.
-
----
-
-## Project Structure
-
-```text
-.
-├── .github/
-│   └── workflows/
-│       └── build-apk.yml          # Manual GitHub Actions debug APK builder
-├── app/
-│   ├── build.gradle.kts           # Android app module configuration & dependencies
-│   └── src/
-│       ├── main/
-│       │   ├── AndroidManifest.xml
-│       │   ├── res/               # Android resources
-│       │   └── java/com/jeizi/youprem/
-│       │       ├── core/          # Design system, navigation & floating dock, networking
-│       │       ├── data/          # NewPipeExtractor setup, local stores, models, repository
-│       │       ├── feature/       # Discover, Search, Following, Library, Channel, Personalization, Watch
-│       │       └── player/        # Media3 ExoPlayer controller, stream selector & player UI
-│       └── test/                  # Unit tests
-├── gradle/
-│   ├── libs.versions.toml         # Version catalog
-│   └── wrapper/                   # Gradle Wrapper JAR & properties
-├── build.gradle.kts
-├── gradle.properties
-├── gradlew
-├── gradlew.bat
-├── settings.gradle.kts
-└── README.md
-```
-
----
-
-## Current Development Status
-
-YouPrem is under **active development** (`versionName 0.1.0`, `versionCode 1`).
-
-### Known Limitations
-- **Upstream HTTP 403 / stream errors:** Certain YouTube video streams may return HTTP 403 or expire upstream. YouPrem performs one URL refresh and one distinct format fallback, but if all extracted formats are rejected upstream, playback cannot proceed.
-- **Extractor dependency:** Changes to YouTube's backend or bot/verification challenges (HTTP 429 / reCaptcha) can affect extraction until NewPipeExtractor is updated.
-- **Subtitles availability:** Available subtitle tracks depend on what NewPipeExtractor extracts for a given video.
-- **No account login or sync:** Google/YouTube authentication, account subscriptions, memberships, and age-restricted videos requiring login are not implemented.
-- **Local-first personalization:** Interests, followed creators, saved videos, search history, and watch history exist strictly on-device.
-
----
-
-## Planned Features
-
-These items are planned for future development and are **not** yet implemented:
-- Continued discovery and ranking improvements
-- Player reliability and stream-recovery improvements
-- Floating mini-player
-- Background playback
-- Expanded local library features
-
----
-
-## Acknowledgments
-
-YouPrem builds on the work of open-source projects including:
-- [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (external Gradle dependency, licensed under **GPL-3.0-or-later**)
-- [AndroidX Media3 / ExoPlayer](https://developer.android.com/media/media3)
-- [Jetpack Compose & Material 3](https://developer.android.com/compose)
-- [OkHttp](https://square.github.io/okhttp/)
-- [Coil](https://coil-kt.github.io/coil/)
-
-YouPrem is developed independently by Jeizi Productions and has no official affiliation with YouTube or Google. No project license file has been added yet pending explicit owner selection; third-party dependencies remain governed by their respective licenses.
+Yipyip is an independent, open-source application and is **not** affiliated with, sponsored by, or endorsed by **YouTube**, **Google**, **TeamNewPipe**, or **Mochy Music**.

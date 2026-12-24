@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import android.view.TextureView
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -49,6 +50,22 @@ import java.lang.ref.WeakReference
 val PLAYER_SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 private const val TEMP_BOOST_SPEED = 2.0f
 private const val TAG = "YouPremPlayer"
+private const val SURFACE_TAG = "YipyipVideoSurface"
+private const val SCRUB_TAG = "YipyipScrubbing"
+private const val PREVIEW_SEEK_THROTTLE_MS = 220L
+private const val PREVIEW_SEEK_MIN_DELTA_MS = 350L
+
+enum class ScrubSource {
+    TIMELINE,
+    PRECISE_SEEK
+}
+
+enum class VideoSurfaceOwner {
+    NONE,
+    WATCH,
+    MINI_PLAYER,
+    FULLSCREEN
+}
 
 enum class SpeedBoostState {
     NONE,
@@ -69,11 +86,17 @@ private data class HttpFailureInfo(
 )
 
 data class PlayerUiState(
+    val activeVideoUrl: String? = null,
     val title: String = "",
+    val channelName: String = "",
+    val thumbnailUrl: String? = null,
     val sourceLabel: String = "",
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = true,
+    val isScrubbing: Boolean = false,
     val hasRenderedFirstFrame: Boolean = false,
+    val hasRenderedFrameOnCurrentSurface: Boolean = false,
+    val activeSurfaceOwner: VideoSurfaceOwner = VideoSurfaceOwner.NONE,
     val isEnded: Boolean = false,
     val positionMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
@@ -91,6 +114,9 @@ data class PlayerUiState(
     val errorMessage: String? = null,
     val debugDiagnostic: String? = null
 ) {
+    val hasActiveMedia: Boolean
+        get() = !activeVideoUrl.isNullOrBlank() && title.isNotBlank()
+
     val isTempSpeedActive: Boolean
         get() = speedBoostState == SpeedBoostState.TEMP_BOOST
 
@@ -131,11 +157,33 @@ class YouPremPlayerController(
     private var isFullscreenActive: Boolean = false
     private var isReleased: Boolean = false
     private var boundTextureView: WeakReference<TextureView>? = null
+    private var activeSurfaceOwner: VideoSurfaceOwner = VideoSurfaceOwner.NONE
+    private var surfaceGeneration: Long = 0L
+    private var lastRenderedSurfaceGeneration: Long = -1L
+
+    private var isScrubbingActive: Boolean = false
+    private var scrubSource: ScrubSource? = null
+    private var scrubSessionKey: String = ""
+    private var scrubOriginPositionMs: Long = 0L
+    private var scrubTargetPositionMs: Long = 0L
+    private var scrubWasPlaying: Boolean = false
+    private var lastPreviewSeekTargetMs: Long = -1L
+    private var lastPreviewSeekAtMs: Long = 0L
+    private var previewSeekJob: Job? = null
 
     private val dataSourceFactory = OkHttpDataSource.Factory(NetworkModule.okHttpClient)
         .setUserAgent(NetworkModule.USER_AGENT)
 
-    val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext).build()
+    val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            /* handleAudioFocus = */ true
+        )
+        .setHandleAudioBecomingNoisy(true)
+        .build()
     private val playerId: String = Integer.toHexString(System.identityHashCode(player))
 
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -182,14 +230,36 @@ class YouPremPlayerController(
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (videoSize.width > 0 && videoSize.height > 0) {
                 val ratio = (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height
-                Log.d(TAG, "[$instanceId/$playerId] onVideoSizeChanged: ${videoSize.width}x${videoSize.height} ratio=$ratio")
+                logSurface(
+                    "onVideoSizeChanged size=${videoSize.width}x${videoSize.height} ratio=$ratio " +
+                        "owner=$activeSurfaceOwner fullscreen=$isFullscreenActive pos=${player.currentPosition}"
+                )
                 _uiState.update { it.copy(videoAspectRatio = ratio) }
             }
         }
 
         override fun onRenderedFirstFrame() {
-            Log.d(TAG, "[$instanceId/$playerId] onRenderedFirstFrame")
-            _uiState.update { it.copy(hasRenderedFirstFrame = true) }
+            lastRenderedSurfaceGeneration = surfaceGeneration
+            logSurface(
+                "onRenderedFirstFrame owner=$activeSurfaceOwner gen=$surfaceGeneration " +
+                    "view=${viewId(boundTextureView?.get())} fullscreen=$isFullscreenActive " +
+                    "pos=${player.currentPosition} fmt=${videoFormatSummary()}"
+            )
+            _uiState.update {
+                it.copy(
+                    hasRenderedFirstFrame = true,
+                    hasRenderedFrameOnCurrentSurface = true
+                )
+            }
+        }
+
+        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+            logSurface(
+                "onTracksChanged owner=$activeSurfaceOwner fmt=${videoFormatSummary()} " +
+                    "videoSelected=${tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)} " +
+                    "audioSelected=${tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)} " +
+                    "pos=${player.currentPosition}"
+            )
         }
 
         override fun onCues(cueGroup: CueGroup) {
@@ -287,30 +357,151 @@ class YouPremPlayerController(
         watchHistoryStore = store
     }
 
-    fun attachTextureView(textureView: TextureView) {
-        if (isReleased) return
-        val currentBound = boundTextureView?.get()
-        if (currentBound === textureView) return
-        boundTextureView = WeakReference(textureView)
-        player.setVideoTextureView(textureView)
-        Log.d(TAG, "[$instanceId/$playerId] attachTextureView: ${Integer.toHexString(System.identityHashCode(textureView))}")
+    /**
+     * Stops active playback and clears mini-player session state without releasing
+     * the shared controller or clearing watch history / user preferences.
+     */
+    fun stopAndClear() {
+        cancelScrubbing()
+        flushHistoryPosition(ended = player.playbackState == Player.STATE_ENDED)
+        refreshJob?.cancel()
+        refreshJob = null
+        stopProgressUpdates()
+        player.stop()
+        player.clearMediaItems()
+        boundTextureView?.get()?.let { player.clearVideoTextureView(it) }
+        boundTextureView = null
+        activeSurfaceOwner = VideoSurfaceOwner.NONE
+        currentVideoUrl = null
+        currentSource = null
+        currentDetails = null
+        selectedVideoStream = null
+        selectedAudioStream = null
+        selectedSubtitleTrack = null
+        currentTitle = ""
+        hasRecordedHistoryStart = false
+        lastHistoryWriteMs = 0L
+        lastSavedPositionMs = 0L
+        hasAttemptedAutoRefresh = false
+        hasAttemptedFormatFallback = false
+        rejectedStreamUrls.clear()
+        speedBoostState = SpeedBoostState.NONE
+        _uiState.value = PlayerUiState()
     }
 
-    fun detachTextureView(textureView: TextureView) {
+    fun isTextureViewBound(textureView: TextureView): Boolean {
+        return !isReleased && boundTextureView?.get() === textureView
+    }
+
+    fun currentSurfaceOwner(): VideoSurfaceOwner = activeSurfaceOwner
+
+    fun attachTextureView(
+        textureView: TextureView,
+        owner: VideoSurfaceOwner = VideoSurfaceOwner.WATCH,
+        forceRebind: Boolean = false
+    ) {
+        if (isReleased) return
         val currentBound = boundTextureView?.get()
-        if (currentBound === textureView) {
+        val sameView = currentBound === textureView
+        val sameOwner = activeSurfaceOwner == owner
+
+        if (sameView && sameOwner && !forceRebind) {
+            return
+        }
+
+        if (sameView && !sameOwner && !forceRebind) {
+            // Same view transitioned between WATCH and FULLSCREEN — update owner without
+            // disturbing ExoPlayer's active SurfaceTexture.
+            activeSurfaceOwner = owner
+            _uiState.update { it.copy(activeSurfaceOwner = owner) }
+            logSurface(
+                "ownerChanged view=${viewId(textureView)} owner=$owner gen=$surfaceGeneration " +
+                    "available=${textureView.isAvailable} fullscreen=$isFullscreenActive pos=${player.currentPosition}"
+            )
+            return
+        }
+
+        val previousOwner = activeSurfaceOwner
+        val previousView = currentBound
+        boundTextureView = WeakReference(textureView)
+        activeSurfaceOwner = owner
+        surfaceGeneration++
+        val gen = surfaceGeneration
+
+        // When forcing a rebind on the exact same TextureView (e.g. its SurfaceTexture was
+        // recreated after an orientation/surface lifecycle event), clear first so Media3
+        // cannot treat setVideoTextureView(sameView) as a no-op.
+        if (sameView && forceRebind) {
+            player.clearVideoTextureView(textureView)
+        }
+        player.setVideoTextureView(textureView)
+
+        _uiState.update {
+            it.copy(
+                activeSurfaceOwner = owner,
+                hasRenderedFrameOnCurrentSurface = false
+            )
+        }
+
+        logSurface(
+            "attachTextureView view=${viewId(textureView)} prevView=${viewId(previousView)} " +
+                "owner=$owner prevOwner=$previousOwner forceRebind=$forceRebind gen=$gen " +
+                "attached=${textureView.isAttachedToWindow} available=${textureView.isAvailable} " +
+                "fullscreen=$isFullscreenActive pos=${player.currentPosition} fmt=${videoFormatSummary()}"
+        )
+    }
+
+    fun detachTextureView(
+        textureView: TextureView,
+        owner: VideoSurfaceOwner? = null
+    ) {
+        val currentBound = boundTextureView?.get()
+        if (currentBound === textureView && (owner == null || activeSurfaceOwner == owner)) {
+            val prevOwner = activeSurfaceOwner
             boundTextureView = null
+            activeSurfaceOwner = VideoSurfaceOwner.NONE
             if (!isReleased) {
                 player.clearVideoTextureView(textureView)
             }
-            Log.d(TAG, "[$instanceId/$playerId] detachTextureView: cleared ${Integer.toHexString(System.identityHashCode(textureView))}")
+            _uiState.update {
+                it.copy(
+                    activeSurfaceOwner = VideoSurfaceOwner.NONE,
+                    hasRenderedFrameOnCurrentSurface = false
+                )
+            }
+            logSurface(
+                "detachTextureView cleared view=${viewId(textureView)} prevOwner=$prevOwner " +
+                    "fullscreen=$isFullscreenActive pos=${player.currentPosition}"
+            )
         } else {
-            Log.d(TAG, "[$instanceId/$playerId] detachTextureView: skipped stale view ${Integer.toHexString(System.identityHashCode(textureView))}")
+            logSurface(
+                "detachTextureView skipped stale view=${viewId(textureView)} reqOwner=$owner " +
+                    "activeView=${viewId(currentBound)} activeOwner=$activeSurfaceOwner"
+            )
         }
     }
 
     fun setFullscreenState(isFullscreen: Boolean) {
+        if (isFullscreenActive == isFullscreen) return
         isFullscreenActive = isFullscreen
+        logSurface(
+            "setFullscreenState fullscreen=$isFullscreen owner=$activeSurfaceOwner " +
+                "view=${viewId(boundTextureView?.get())} pos=${player.currentPosition} fmt=${videoFormatSummary()}"
+        )
+    }
+
+    private fun viewId(view: TextureView?): String =
+        view?.let { Integer.toHexString(System.identityHashCode(it)) } ?: "none"
+
+    private fun videoFormatSummary(): String {
+        val fmt = player.videoFormat ?: return "none"
+        return "${fmt.sampleMimeType ?: "?"} ${fmt.width}x${fmt.height}@${fmt.frameRate.toInt()} codecs=${fmt.codecs ?: "?"}"
+    }
+
+    private fun logSurface(message: String) {
+        if (BuildConfig.DEBUG) {
+            Log.d(SURFACE_TAG, "[$instanceId/$playerId] $message")
+        }
     }
 
     fun setResizeMode(mode: VideoResizeMode) {
@@ -323,34 +514,69 @@ class YouPremPlayerController(
         setResizeMode(next)
     }
 
+    fun currentDetailsSnapshot(): VideoDetails? = currentDetails
+
+    fun currentSourceSnapshot(): PlaybackSource? = currentSource
+
+    fun isSameActiveVideo(videoUrl: String?, videoId: String? = null): Boolean {
+        if (player.playbackState == Player.STATE_IDLE || _uiState.value.errorMessage != null) return false
+        if (currentSource == null) return false
+        val activeKey = canonicalVideoKey(currentVideoUrl, currentDetails?.id)
+        val requestedKey = canonicalVideoKey(videoUrl, videoId)
+        return activeKey.isNotBlank() && requestedKey.isNotBlank() && activeKey == requestedKey
+    }
+
+    private fun canonicalVideoKey(url: String?, id: String?): String {
+        val cleanId = id?.trim().orEmpty()
+        if (cleanId.isNotEmpty() && !cleanId.startsWith("http")) return cleanId
+        val rawUrl = url?.trim().orEmpty()
+        if (rawUrl.isEmpty()) return ""
+        val vParam = Regex("[?&]v=([A-Za-z0-9_-]{6,})").find(rawUrl)?.groupValues?.getOrNull(1)
+        if (!vParam.isNullOrBlank()) return vParam
+        val shortMatch = Regex("youtu\\.be/([A-Za-z0-9_-]{6,})").find(rawUrl)?.groupValues?.getOrNull(1)
+        if (!shortMatch.isNullOrBlank()) return shortMatch
+        return rawUrl
+    }
+
     fun prepare(
         title: String,
         source: PlaybackSource,
         videoUrl: String? = null,
         details: VideoDetails? = null,
-        startPositionMs: Long = 0L
+        startPositionMs: Long = 0L,
+        forceReload: Boolean = false
     ) {
+        if (
+            !forceReload &&
+            startPositionMs == 0L &&
+            isSameActiveVideo(videoUrl, details?.id)
+        ) {
+            Log.d(
+                TAG,
+                "[$instanceId/$playerId] prepare skipped: same active video restored (pos=${player.currentPosition}, playing=${player.isPlaying})"
+            )
+            if (details != null && details != currentDetails) {
+                currentDetails = details
+                _uiState.update { it.copy(availableDetails = details) }
+            }
+            if (title.isNotBlank() && title != currentTitle) {
+                currentTitle = title
+                _uiState.update { it.copy(title = title) }
+            }
+            return
+        }
+
         if (details != null && details != currentDetails) {
             currentDetails = details
             _uiState.update { it.copy(availableDetails = details) }
         }
 
-        if (
-            startPositionMs == 0L &&
-            videoUrl != null &&
-            videoUrl == currentVideoUrl &&
-            source == currentSource &&
-            player.playbackState != Player.STATE_IDLE &&
-            _uiState.value.errorMessage == null
-        ) {
-            Log.d(TAG, "[$instanceId/$playerId] prepare skipped: already active for same video/source (pos=${player.currentPosition})")
-            currentTitle = title
-            _uiState.update { it.copy(title = title) }
-            return
-        }
-
-        val isNewVideo = videoUrl == null || videoUrl != currentVideoUrl
+        val activeKey = canonicalVideoKey(currentVideoUrl, currentDetails?.id)
+        val requestedKey = canonicalVideoKey(videoUrl, details?.id)
+        val isNewVideo = requestedKey.isBlank() || activeKey.isBlank() || requestedKey != activeKey
         if (isNewVideo) {
+            // Cancel any in-flight scrubbing before switching to a different video.
+            cancelScrubbing()
             // Flush outgoing video position before switching to the new video.
             flushHistoryPosition(ended = false)
             hasAttemptedAutoRefresh = false
@@ -424,7 +650,10 @@ class YouPremPlayerController(
 
         _uiState.update {
             it.copy(
+                activeVideoUrl = videoUrl,
                 title = title,
+                channelName = activeDetails?.channelName.orEmpty(),
+                thumbnailUrl = activeDetails?.thumbnailUrl,
                 sourceLabel = sourceLabel(resolvedSource),
                 isBuffering = true,
                 hasRenderedFirstFrame = false,
@@ -563,7 +792,8 @@ class YouPremPlayerController(
                         source = freshSource,
                         videoUrl = videoUrl,
                         details = currentDetails,
-                        startPositionMs = resumePos
+                        startPositionMs = resumePos,
+                        forceReload = true
                     )
                 } else {
                     val fallback = currentSource ?: return@launch
@@ -572,13 +802,14 @@ class YouPremPlayerController(
                         source = fallback,
                         videoUrl = videoUrl,
                         details = currentDetails,
-                        startPositionMs = resumePos
+                        startPositionMs = resumePos,
+                        forceReload = true
                     )
                 }
             }
         } else {
             val source = currentSource ?: return
-            prepare(currentTitle, source, currentVideoUrl, currentDetails, resumePos)
+            prepare(currentTitle, source, currentVideoUrl, currentDetails, resumePos, forceReload = true)
         }
     }
 
@@ -607,6 +838,181 @@ class YouPremPlayerController(
 
     fun seekBy(deltaMs: Long) {
         seekTo(player.currentPosition + deltaMs)
+    }
+
+    /**
+     * Begins a shared live-frame scrubbing session (used by both the timeline slider
+     * and hold+horizontal precise seeking). Temporarily pauses playback without
+     * releasing ExoPlayer or detaching the TextureView.
+     */
+    fun beginScrubbing(source: ScrubSource): Boolean {
+        if (isReleased || _uiState.value.errorMessage != null) return false
+        val duration = player.duration
+        if (!player.isCurrentMediaItemSeekable || duration <= 0L) {
+            logScrub("begin skipped source=$source seekable=${player.isCurrentMediaItemSeekable} dur=$duration")
+            return false
+        }
+
+        previewSeekJob?.cancel()
+        previewSeekJob = null
+
+        val origin = player.currentPosition.coerceIn(0L, duration)
+        val sessionKey = canonicalVideoKey(currentVideoUrl, currentDetails?.id)
+        isScrubbingActive = true
+        scrubSource = source
+        scrubSessionKey = sessionKey
+        scrubOriginPositionMs = origin
+        scrubTargetPositionMs = origin
+        scrubWasPlaying = player.playWhenReady
+        lastPreviewSeekTargetMs = origin
+        lastPreviewSeekAtMs = 0L
+
+        if (scrubWasPlaying) {
+            player.pause()
+        }
+        stopProgressUpdates()
+        _uiState.update { it.copy(isScrubbing = true, positionMs = origin) }
+        logScrub("begin source=$source origin=$origin wasPlaying=$scrubWasPlaying dur=$duration")
+        return true
+    }
+
+    /**
+     * Updates the requested scrub timestamp immediately and dispatches a throttled
+     * preview seek to the existing ExoPlayer so nearby frames render on the live surface.
+     * Never queues unbounded intermediate seeks.
+     */
+    fun updateScrubTarget(targetPositionMs: Long) {
+        if (!isScrubbingActive || isReleased) return
+        val activeKey = canonicalVideoKey(currentVideoUrl, currentDetails?.id)
+        if (scrubSessionKey.isNotBlank() && activeKey != scrubSessionKey) {
+            logScrub("update session mismatch active=$activeKey scrub=$scrubSessionKey")
+            cancelScrubbing()
+            return
+        }
+        val duration = player.duration
+        if (duration <= 0L) return
+
+        val clamped = targetPositionMs.coerceIn(0L, duration)
+        scrubTargetPositionMs = clamped
+        _uiState.update { it.copy(positionMs = clamped, isEnded = false) }
+
+        if (kotlin.math.abs(clamped - lastPreviewSeekTargetMs) < PREVIEW_SEEK_MIN_DELTA_MS) {
+            return
+        }
+
+        val now = android.os.SystemClock.elapsedRealtime()
+        val elapsed = now - lastPreviewSeekAtMs
+        if (elapsed >= PREVIEW_SEEK_THROTTLE_MS) {
+            previewSeekJob?.cancel()
+            previewSeekJob = null
+            dispatchPreviewSeek(clamped, now)
+        } else if (previewSeekJob == null) {
+            val waitMs = (PREVIEW_SEEK_THROTTLE_MS - elapsed).coerceAtLeast(16L)
+            previewSeekJob = scope.launch {
+                delay(waitMs)
+                previewSeekJob = null
+                if (!isScrubbingActive || isReleased) return@launch
+                val currentKey = canonicalVideoKey(currentVideoUrl, currentDetails?.id)
+                if (scrubSessionKey.isNotBlank() && currentKey != scrubSessionKey) return@launch
+                val latestTarget = scrubTargetPositionMs
+                if (kotlin.math.abs(latestTarget - lastPreviewSeekTargetMs) >= PREVIEW_SEEK_MIN_DELTA_MS) {
+                    dispatchPreviewSeek(latestTarget, android.os.SystemClock.elapsedRealtime())
+                }
+            }
+        }
+    }
+
+    /**
+     * Commits the final exact scrub target (bypassing the preview throttle) and restores
+     * prior playing/paused intent for the same active session.
+     */
+    fun commitScrubbing(finalPositionMs: Long? = null) {
+        if (!isScrubbingActive) return
+        previewSeekJob?.cancel()
+        previewSeekJob = null
+
+        val activeKey = canonicalVideoKey(currentVideoUrl, currentDetails?.id)
+        val sameSession = scrubSessionKey.isBlank() || activeKey == scrubSessionKey
+        val wasPlaying = scrubWasPlaying
+        val source = scrubSource
+
+        val duration = player.duration
+        val rawTarget = finalPositionMs ?: scrubTargetPositionMs
+        val finalTarget = if (duration > 0L) rawTarget.coerceIn(0L, duration) else rawTarget.coerceAtLeast(0L)
+
+        clearScrubState()
+
+        if (sameSession && !isReleased) {
+            player.seekTo(finalTarget)
+            lastSavedPositionMs = finalTarget
+            _uiState.update { it.copy(isScrubbing = false, positionMs = finalTarget, isEnded = false) }
+            if (wasPlaying && _uiState.value.errorMessage == null && player.playbackState != Player.STATE_ENDED) {
+                player.play()
+            }
+            logScrub("commit source=$source pos=$finalTarget resume=$wasPlaying")
+        } else {
+            _uiState.update { it.copy(isScrubbing = false) }
+            logScrub("commit skipped session mismatch source=$source")
+        }
+    }
+
+    /**
+     * Cancels an in-flight scrub without committing the unconfirmed target.
+     * Restores the original position if preview seeks already moved playback on the same session.
+     */
+    fun cancelScrubbing() {
+        if (!isScrubbingActive) return
+        previewSeekJob?.cancel()
+        previewSeekJob = null
+
+        val activeKey = canonicalVideoKey(currentVideoUrl, currentDetails?.id)
+        val sameSession = scrubSessionKey.isBlank() || activeKey == scrubSessionKey
+        val origin = scrubOriginPositionMs
+        val wasPlaying = scrubWasPlaying
+        val source = scrubSource
+        val movedByPreview = lastPreviewSeekTargetMs >= 0L &&
+            kotlin.math.abs(lastPreviewSeekTargetMs - origin) > 0L
+
+        clearScrubState()
+
+        if (sameSession && !isReleased) {
+            if (movedByPreview) {
+                player.seekTo(origin)
+            }
+            lastSavedPositionMs = origin
+            _uiState.update { it.copy(isScrubbing = false, positionMs = origin) }
+            if (wasPlaying && _uiState.value.errorMessage == null && player.playbackState != Player.STATE_ENDED) {
+                player.play()
+            }
+            logScrub("cancel source=$source restoredOrigin=$origin moved=$movedByPreview resume=$wasPlaying")
+        } else {
+            _uiState.update { it.copy(isScrubbing = false) }
+            logScrub("cancel skipped session mismatch source=$source")
+        }
+    }
+
+    private fun dispatchPreviewSeek(targetMs: Long, timestampMs: Long) {
+        lastPreviewSeekTargetMs = targetMs
+        lastPreviewSeekAtMs = timestampMs
+        player.seekTo(targetMs)
+        logScrub("preview source=$scrubSource target=$targetMs")
+    }
+
+    private fun clearScrubState() {
+        isScrubbingActive = false
+        scrubSource = null
+        scrubSessionKey = ""
+        scrubOriginPositionMs = 0L
+        scrubTargetPositionMs = 0L
+        scrubWasPlaying = false
+        lastPreviewSeekTargetMs = -1L
+        lastPreviewSeekAtMs = 0L
+    }
+
+    private fun logScrub(message: String) {
+        if (BuildConfig.DEBUG) {
+            Log.d(SCRUB_TAG, "[$instanceId/$playerId] $message")
+        }
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -677,6 +1083,10 @@ class YouPremPlayerController(
         return basePlaybackSpeed
     }
 
+    fun flushHistoryForBackground() {
+        flushHistoryPosition(ended = false)
+    }
+
     fun onPauseLifecycle() {
         Log.d(TAG, "[$instanceId/$playerId] onPauseLifecycle: pos=${player.currentPosition} boost=$speedBoostState")
         if (speedBoostState == SpeedBoostState.TEMP_BOOST) {
@@ -697,6 +1107,7 @@ class YouPremPlayerController(
 
     fun release() {
         if (isReleased) return
+        cancelScrubbing()
         flushHistoryPosition(ended = player.playbackState == Player.STATE_ENDED)
         isReleased = true
         Log.d(TAG, "[$instanceId/$playerId] release: pos=${player.currentPosition}")
@@ -704,6 +1115,7 @@ class YouPremPlayerController(
         stopProgressUpdates()
         boundTextureView?.get()?.let { player.clearVideoTextureView(it) }
         boundTextureView = null
+        activeSurfaceOwner = VideoSurfaceOwner.NONE
         speedBoostState = SpeedBoostState.NONE
         lastSavedPositionMs = player.currentPosition.coerceAtLeast(0L)
         onRefreshSource = null
@@ -990,6 +1402,7 @@ class YouPremPlayerController(
     }
 
     private fun syncProgress() {
+        if (isScrubbingActive) return
         val pos = player.currentPosition.coerceAtLeast(0L)
         val buffered = player.bufferedPosition.coerceAtLeast(0L)
         val dur = player.duration.coerceAtLeast(0L)

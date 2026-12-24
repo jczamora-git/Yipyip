@@ -138,63 +138,77 @@ fun WatchChannelRow(
     onToggleSave: () -> Unit,
     onShare: () -> Unit,
     onCopyLink: () -> Unit,
+    onCreatorClick: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val validChannelUrl = details.channelUrl?.takeIf { it.isNotBlank() }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (!details.channelAvatarUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = details.channelAvatarUrl,
-                contentDescription = details.channelName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(FloatingSurface)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(AccentTint),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = details.channelName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = PlayerLavender,
-                    fontWeight = FontWeight.Bold
+        // Unified accessible creator identity surface (min 48dp touch target, non-overlapping actions).
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(enabled = onCreatorClick != null && validChannelUrl != null) {
+                    if (validChannelUrl != null) onCreatorClick?.invoke(validChannelUrl)
+                }
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (!details.channelAvatarUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = details.channelAvatarUrl,
+                    contentDescription = details.channelName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(FloatingSurface)
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(AccentTint),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = details.channelName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PlayerLavender,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
-        }
 
-        Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = details.channelName.ifBlank { "Channel" },
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
-                color = TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            details.category?.takeIf { it.isNotBlank() }?.let { category ->
-                Spacer(modifier = Modifier.height(2.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = category,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
+                    text = details.channelName.ifBlank { "Channel" },
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                    color = TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                details.category?.takeIf { it.isNotBlank() }?.let { category ->
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = category,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 

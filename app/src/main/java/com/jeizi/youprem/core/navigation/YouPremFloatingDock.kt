@@ -53,6 +53,7 @@ import com.jeizi.youprem.core.design.AmoledBlack
 import com.jeizi.youprem.core.design.PlayerLavender
 import com.jeizi.youprem.core.design.TextMuted
 import com.jeizi.youprem.core.design.TextPrimary
+import com.jeizi.youprem.core.design.YipyipLogo
 import com.jeizi.youprem.core.design.YouPremTheme
 
 enum class TopLevelDestination(
@@ -63,8 +64,8 @@ enum class TopLevelDestination(
 ) {
     DISCOVER("discover", "Discover", Icons.Rounded.Home, Icons.Outlined.Home),
     SEARCH("search", "Search", Icons.Rounded.Search, Icons.Rounded.Search),
-    FOLLOWING("following", "Following", Icons.Rounded.Group, Icons.Outlined.Group),
-    LIBRARY("library", "Library", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary)
+    LIBRARY("library", "Library", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary),
+    YOUPREM("youprem", "Yipyip", Icons.Rounded.Home, Icons.Outlined.Home)
 }
 
 private val DockSurface = Color(0xEC14141A)
@@ -135,12 +136,20 @@ fun YouPremFloatingDock(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    Icon(
-                        imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
-                        contentDescription = destination.label,
-                        tint = iconTint,
-                        modifier = Modifier.size(23.dp)
-                    )
+                    if (destination == TopLevelDestination.YOUPREM) {
+                        YipyipLogo(
+                            color = iconTint,
+                            contentDescription = destination.label,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
+                            contentDescription = destination.label,
+                            tint = iconTint,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
                     AnimatedVisibility(
                         visible = selected,
                         enter = fadeIn(tween(180)) + expandHorizontally(tween(200)),

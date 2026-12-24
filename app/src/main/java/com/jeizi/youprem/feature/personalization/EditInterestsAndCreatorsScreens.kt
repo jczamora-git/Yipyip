@@ -81,7 +81,7 @@ fun EditInterestsScreen(
     ) {
         YouPremSettingsHeader(
             title = "Your interests.",
-            subtitle = "Change what YouPrem explores for you.",
+            subtitle = "Change what Yipyip explores for you.",
             onBack = onBack
         )
 

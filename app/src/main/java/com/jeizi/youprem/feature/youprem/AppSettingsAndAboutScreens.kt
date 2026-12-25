@@ -81,7 +81,10 @@ import com.jeizi.youprem.core.design.TextMuted
 import com.jeizi.youprem.core.design.TextPrimary
 import com.jeizi.youprem.core.design.TextSecondary
 import com.jeizi.youprem.core.design.YipyipAppInfo
-import com.jeizi.youprem.core.design.YipyipLogo
+import com.jeizi.youprem.core.design.YipyipInfoSheetScaffold
+import com.jeizi.youprem.core.design.YipyipSheetCard
+import com.jeizi.youprem.core.design.YipyipSheetHeader
+import com.jeizi.youprem.core.design.YipyipSheetSecondaryButton
 import com.jeizi.youprem.data.local.PlaybackPreferencesStore
 import com.jeizi.youprem.data.local.SearchHistoryStore
 import com.jeizi.youprem.data.local.WatchHistoryStore
@@ -480,7 +483,6 @@ fun AboutYipyipBottomSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun openRepository() {
         runCatching {
@@ -489,93 +491,70 @@ fun AboutYipyipBottomSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color(0xFF101014),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Centered Brand Header
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                YipyipLogo(
-                    color = PlayerLavender,
-                    contentDescription = "Yipyip",
-                    modifier = Modifier.size(48.dp)
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "About Yipyip",
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = 24.sp,
-                        letterSpacing = (-0.5).sp
-                    ),
-                    color = TextPrimary,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "Watch your way.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = PlayerLavender,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Yipyip · Version ${YipyipAppInfo.VERSION_NAME}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                    color = PlayerLavender,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(AccentTint)
-                        .padding(horizontal = 14.dp, vertical = 5.dp)
-                )
-            }
+    YipyipInfoSheetScaffold(onDismissRequest = onDismiss) {
+        YipyipSheetHeader(
+            title = "About Yipyip",
+            subtitle = "Watch your way.",
+            subtitleColor = PlayerLavender,
+            badgeText = "Yipyip · Version ${YipyipAppInfo.VERSION_NAME}"
+        )
 
-            // Short Application Description
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(FloatingSurface)
-                    .padding(16.dp)
-            ) {
-                Text(
-                    text = "A personalized, local-first video experience built around the creators and content you love.",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp
-                    ),
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+        // Short Application Description
+        YipyipSheetCard(horizontalPadding = 16, verticalPadding = 16) {
+            Text(
+                text = "A personalized, local-first video experience built around the creators and content you love.",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp
+                ),
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
-            // Developer Credit
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(FloatingSurface)
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+        // Developer Credit
+        YipyipSheetCard {
+            Text(
+                text = "DEVELOPED BY",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    letterSpacing = 1.3.sp
+                ),
+                color = PlayerLavender,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Jeizi Productions",
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.5.sp),
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        // Yipyip on GitHub
+        SettingsRowItem(
+            icon = Icons.Outlined.OpenInNew,
+            title = "Yipyip on GitHub",
+            subtitle = "Explore the project repository",
+            onClick = ::openRepository
+        )
+
+        // Mochy Music Inspiration Credit
+        YipyipSheetCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Icon(
+                    imageVector = Icons.Outlined.FavoriteBorder,
+                    contentDescription = null,
+                    tint = PlayerLavender,
+                    modifier = Modifier.size(14.dp)
+                )
                 Text(
-                    text = "DEVELOPED BY",
+                    text = "INSPIRED BY",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.5.sp,
                         letterSpacing = 1.3.sp
@@ -583,107 +562,49 @@ fun AboutYipyipBottomSheet(
                     color = PlayerLavender,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Jeizi Productions",
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.5.sp),
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold
-                )
             }
-
-            // Yipyip on GitHub
-            SettingsRowItem(
-                icon = Icons.Outlined.OpenInNew,
-                title = "Yipyip on GitHub",
-                subtitle = "Explore the project repository",
-                onClick = ::openRepository
-            )
-
-            // Mochy Music Inspiration Credit
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(FloatingSurface)
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FavoriteBorder,
-                        contentDescription = null,
-                        tint = PlayerLavender,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "INSPIRED BY",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            letterSpacing = 1.3.sp
-                        ),
-                        color = PlayerLavender,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Mochy Music",
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "Mochy Music's design and user experience helped inspire the creation of Yipyip. Made with appreciation for its creators.",
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                    color = TextSecondary
-                )
-            }
-
-            // Open-Source Licenses
-            SettingsRowItem(
-                icon = Icons.Outlined.Code,
-                title = "Open-Source Licenses",
-                subtitle = "Libraries and acknowledgments",
-                onClick = {
-                    onDismiss()
-                    onOpenLicenses()
-                }
-            )
-
-            // Disclaimer
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Yipyip is an independent application and is not affiliated with YouTube, Google, or Mochy Music.",
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 17.sp),
-                color = TextMuted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                text = "Mochy Music",
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold
             )
-
-            // Neutral elevated Done button
-            Button(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ElevatedSurface,
-                    contentColor = TextPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-            ) {
-                Text(
-                    text = "Done",
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "Mochy Music's design and user experience helped inspire the creation of Yipyip. Made with appreciation for its creators.",
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                color = TextSecondary
+            )
         }
+
+        // Open-Source Licenses
+        SettingsRowItem(
+            icon = Icons.Outlined.Code,
+            title = "Open-Source Licenses",
+            subtitle = "Libraries and acknowledgments",
+            onClick = {
+                onDismiss()
+                onOpenLicenses()
+            }
+        )
+
+        // Disclaimer
+        Text(
+            text = "Yipyip is an independent application and is not affiliated with YouTube, Google, or Mochy Music.",
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 17.sp),
+            color = TextMuted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+
+        // Unified neutral Done button
+        YipyipSheetSecondaryButton(
+            label = "Done",
+            onClick = onDismiss
+        )
     }
 }
 

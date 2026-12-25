@@ -1706,16 +1706,47 @@ fun PlayerScreen(
             )
         }
 
-        // Playback error overlay
-        if (state.errorMessage != null) {
+        // Playback error overlay (hidden when Settings/Quality panel is open so users can switch quality)
+        if (state.errorMessage != null && activePanel == null && !isInPipMode) {
             PlayerErrorOverlay(
+                title = state.qualityErrorTitle,
                 message = state.errorMessage.orEmpty(),
                 debugDiagnostic = state.debugDiagnostic,
                 onRetry = controller::retry,
+                onTryAuto = { controller.selectAutoQuality() },
+                onChangeQuality = {
+                    activePanel = PlayerPanelType.SETTINGS
+                    registerInteraction()
+                },
                 onBack = onBack,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 24.dp)
+            )
+        }
+
+        // Transient nonblocking feedback banner after automatic quality recovery.
+        AnimatedVisibility(
+            visible = !isInPipMode && state.qualityRecoveryMessage != null && state.errorMessage == null && activePanel == null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(200)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .then(safeInsetsModifier)
+                .padding(top = 14.dp, start = 20.dp, end = 20.dp)
+        ) {
+            Text(
+                text = state.qualityRecoveryMessage.orEmpty(),
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .clickable(onClick = controller::clearQualityRecoveryMessage)
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
             )
         }
 
@@ -1795,11 +1826,15 @@ fun PlayerScreen(
             isFullscreen = isFullscreen,
             details = state.availableDetails,
             selectedVideoUrl = state.selectedVideoUrl,
+            isAutoQualityMode = state.isAutoQualityMode,
             selectedAudioUrl = state.selectedAudioUrl,
             selectedSubtitle = state.selectedSubtitle,
             currentSpeed = state.basePlaybackSpeed,
-            onApply = { video, audio, subtitleChanged, subtitle, speed ->
-                video?.let { controller.selectQuality(it) }
+            onApply = { video, selectAuto, audio, subtitleChanged, subtitle, speed ->
+                when {
+                    selectAuto -> controller.selectAutoQuality()
+                    video != null -> controller.selectQuality(video)
+                }
                 audio?.let { controller.selectAudio(it) }
                 if (subtitleChanged) {
                     controller.selectSubtitle(subtitle)

@@ -54,6 +54,10 @@ import com.jeizi.youprem.core.design.PlayerLavender
 import com.jeizi.youprem.core.design.TextMuted
 import com.jeizi.youprem.core.design.TextPrimary
 import com.jeizi.youprem.core.design.TextSecondary
+import com.jeizi.youprem.core.design.YipyipInfoSheetScaffold
+import com.jeizi.youprem.core.design.YipyipSheetHeader
+import com.jeizi.youprem.core.design.YipyipSheetPrimaryButton
+import com.jeizi.youprem.core.design.YipyipSheetSecondaryButton
 import java.util.Locale
 
 private val UpdateSheetSurface = Color(0xFF101014)
@@ -79,20 +83,7 @@ fun UpdateBottomSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = UpdateSheetSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+    YipyipInfoSheetScaffold(onDismissRequest = onDismiss) {
             when (state) {
                 is UpdateState.UpdateAvailable -> {
                     UpdateHeader(
@@ -349,7 +340,6 @@ fun UpdateBottomSheet(
 
                 else -> Unit
             }
-        }
     }
 }
 
@@ -359,32 +349,11 @@ private fun UpdateHeader(
     title: String,
     subtitle: String
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        icon()
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontSize = 24.sp,
-                letterSpacing = (-0.5).sp
-            ),
-            color = TextPrimary,
-            fontWeight = FontWeight.ExtraBold,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp, lineHeight = 19.sp),
-            color = TextSecondary,
-            textAlign = TextAlign.Center
-        )
-    }
+    YipyipSheetHeader(
+        title = title,
+        subtitle = subtitle,
+        icon = icon
+    )
 }
 
 @Composable
@@ -561,23 +530,7 @@ private fun PrimaryActionButton(
     label: String,
     onClick: () -> Unit
 ) {
-    Button(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = PlayerLavender,
-            contentColor = AmoledBlack
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-            fontWeight = FontWeight.Bold
-        )
-    }
+    YipyipSheetPrimaryButton(label = label, onClick = onClick)
 }
 
 @Composable
@@ -585,23 +538,7 @@ private fun SecondaryActionButton(
     label: String,
     onClick: () -> Unit
 ) {
-    Button(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = ElevatedSurface,
-            contentColor = TextPrimary
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.5.sp),
-            fontWeight = FontWeight.SemiBold
-        )
-    }
+    YipyipSheetSecondaryButton(label = label, onClick = onClick)
 }
 
 @Composable

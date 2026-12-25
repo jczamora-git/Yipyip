@@ -112,6 +112,10 @@ data class PlayerUiState(
     val selectedSubtitle: SubtitleTrack? = null,
     val subtitleCues: List<Cue> = emptyList(),
     val errorMessage: String? = null,
+    val qualityErrorTitle: String? = null,
+    val isQualitySwitchError: Boolean = false,
+    val isAutoQualityMode: Boolean = true,
+    val qualityRecoveryMessage: String? = null,
     val debugDiagnostic: String? = null
 ) {
     val hasActiveMedia: Boolean
@@ -154,6 +158,13 @@ class YouPremPlayerController(
     private var hasAttemptedAutoRefresh: Boolean = false
     private var hasAttemptedFormatFallback: Boolean = false
     private val rejectedStreamUrls = mutableSetOf<String>()
+    private val recoveryCoordinator = QualityRecoveryCoordinator()
+    private var lastWorkingSource: PlaybackSource? = null
+    private var lastWorkingVideoStream: VideoStreamFormat? = null
+    private var lastWorkingAudioStream: AudioStreamFormat? = null
+    private var isAutoQualityMode: Boolean = true
+    private var pendingRecoveryBanner: String? = null
+    private var recoveryBannerJob: Job? = null
     private var isFullscreenActive: Boolean = false
     private var isReleased: Boolean = false
     private var boundTextureView: WeakReference<TextureView>? = null
@@ -214,6 +225,9 @@ class YouPremPlayerController(
             Log.d(TAG, "[$instanceId/$playerId] onPlaybackStateChanged: $stateName pos=${player.currentPosition} dur=${player.duration}")
             val isBuffering = playbackState == Player.STATE_BUFFERING
             val isEnded = playbackState == Player.STATE_ENDED
+            if (playbackState == Player.STATE_READY && _uiState.value.errorMessage == null) {
+                recordCurrentStreamAsWorking()
+            }
             _uiState.update {
                 it.copy(
                     isBuffering = isBuffering,
@@ -240,6 +254,7 @@ class YouPremPlayerController(
 
         override fun onRenderedFirstFrame() {
             lastRenderedSurfaceGeneration = surfaceGeneration
+            recordCurrentStreamAsWorking()
             logSurface(
                 "onRenderedFirstFrame owner=$activeSurfaceOwner gen=$surfaceGeneration " +
                     "view=${viewId(boundTextureView?.get())} fullscreen=$isFullscreenActive " +
@@ -250,6 +265,10 @@ class YouPremPlayerController(
                     hasRenderedFirstFrame = true,
                     hasRenderedFrameOnCurrentSurface = true
                 )
+            }
+            pendingRecoveryBanner?.let { banner ->
+                pendingRecoveryBanner = null
+                showTransientRecoveryBanner(banner)
             }
         }
 
@@ -310,38 +329,82 @@ class YouPremPlayerController(
                 return
             }
 
-            val canAutoRefresh = !hasAttemptedAutoRefresh &&
-                currentVideoUrl != null &&
-                onRefreshSource != null &&
-                isPotentiallyExpiredHttpError(httpInfo)
+            val failureKind = classifyPlaybackFailure(error, httpInfo)
+            val failedKey = currentSource?.let(::primaryStreamUrl)
+            val canAutoRefresh = currentVideoUrl != null && onRefreshSource != null
+            val detailsRef = currentDetails
 
-            if (isPotentiallyExpiredHttpError(httpInfo)) {
+            if (failureKind == QualityRecoveryFailureKind.EXPIRED_OR_FORBIDDEN) {
                 recordRejectedUrl(currentSource, httpInfo)
+            } else if (!failedKey.isNullOrBlank()) {
+                rejectedStreamUrls.add(failedKey)
             }
 
-            if (canAutoRefresh) {
-                attemptSingleStreamRefresh(
-                    videoUrl = currentVideoUrl!!,
-                    resumePositionMs = failurePosMs,
-                    shouldResume = wasPlaying,
-                    originalError = error,
-                    httpInfo = httpInfo
-                )
-                return
-            }
+            val hasAutoFallback = detailsRef != null &&
+                StreamSelector.selectFallbackPlaybackSource(
+                    details = detailsRef,
+                    rejectedUrls = rejectedStreamUrls,
+                    preferredAudio = selectedAudioStream
+                ) != null
 
-            if (
-                httpInfo?.responseCode == 403 &&
-                !hasAttemptedFormatFallback &&
-                attemptDistinctFormatFallback(
-                    resumePositionMs = failurePosMs,
-                    shouldResume = wasPlaying
-                )
-            ) {
-                return
-            }
+            val action = recoveryCoordinator.nextAction(
+                failedKey = failedKey,
+                failureKind = failureKind,
+                canRefreshUrl = canAutoRefresh,
+                hasAutoFallback = hasAutoFallback
+            )
 
-            showPlaybackError(error, httpInfo, failurePosMs)
+            when (action) {
+                is QualityRecoveryAction.RestorePrevious -> {
+                    val prevSource = lastWorkingSource
+                    if (prevSource != null && !isSourceUrlRejected(prevSource)) {
+                        Log.w(TAG, "[$instanceId/$playerId] Quality switch failed; restoring previous working stream")
+                        selectedVideoStream = lastWorkingVideoStream
+                        selectedAudioStream = lastWorkingAudioStream
+                        pendingRecoveryBanner = buildRecoveryBanner(lastWorkingVideoStream)
+                        applyTrackSwitch(prevSource, failurePosMs, wasPlaying)
+                        return
+                    }
+                    if (hasAutoFallback && attemptDistinctFormatFallback(failurePosMs, wasPlaying, isAutoFallback = true)) {
+                        return
+                    }
+                    showPlaybackError(error, httpInfo, failurePosMs, qualitySwitchFailed = recoveryCoordinator.inQualitySwitch)
+                }
+                QualityRecoveryAction.RefreshStreamUrl -> {
+                    attemptSingleStreamRefresh(
+                        videoUrl = currentVideoUrl!!,
+                        resumePositionMs = failurePosMs,
+                        shouldResume = wasPlaying,
+                        originalError = error,
+                        httpInfo = httpInfo
+                    )
+                }
+                QualityRecoveryAction.TryAutoFallback -> {
+                    if (attemptDistinctFormatFallback(failurePosMs, wasPlaying, isAutoFallback = true)) {
+                        return
+                    }
+                    showPlaybackError(error, httpInfo, failurePosMs, qualitySwitchFailed = recoveryCoordinator.inQualitySwitch)
+                }
+                QualityRecoveryAction.BoundedRetry -> {
+                    val retrySource = currentSource
+                    if (retrySource != null) {
+                        Log.w(TAG, "[$instanceId/$playerId] Temporary network failure; performing bounded retry")
+                        applyTrackSwitch(retrySource, failurePosMs, wasPlaying)
+                        return
+                    }
+                    showPlaybackError(error, httpInfo, failurePosMs, qualitySwitchFailed = recoveryCoordinator.inQualitySwitch)
+                }
+                is QualityRecoveryAction.Fail -> {
+                    showPlaybackError(
+                        error = error,
+                        httpInfo = httpInfo,
+                        positionMs = failurePosMs,
+                        qualitySwitchFailed = recoveryCoordinator.inQualitySwitch,
+                        overrideTitle = action.title,
+                        overrideMessage = action.message
+                    )
+                }
+            }
         }
     }
 
@@ -385,6 +448,14 @@ class YouPremPlayerController(
         hasAttemptedAutoRefresh = false
         hasAttemptedFormatFallback = false
         rejectedStreamUrls.clear()
+        recoveryCoordinator.resetForNewVideo()
+        lastWorkingSource = null
+        lastWorkingVideoStream = null
+        lastWorkingAudioStream = null
+        isAutoQualityMode = true
+        pendingRecoveryBanner = null
+        recoveryBannerJob?.cancel()
+        recoveryBannerJob = null
         speedBoostState = SpeedBoostState.NONE
         _uiState.value = PlayerUiState()
     }
@@ -659,6 +730,9 @@ class YouPremPlayerController(
                 hasRenderedFirstFrame = false,
                 isEnded = false,
                 errorMessage = null,
+                qualityErrorTitle = null,
+                isQualitySwitchError = false,
+                isAutoQualityMode = isAutoQualityMode,
                 debugDiagnostic = null,
                 positionMs = effectiveStartPositionMs,
                 bufferedPositionMs = effectiveStartPositionMs,
@@ -687,12 +761,39 @@ class YouPremPlayerController(
             videoStream = videoStream,
             audioStream = selectedAudioStream
         ) ?: return
-        if (videoStream.url == selectedVideoStream?.url) return
+        if (videoStream.url == selectedVideoStream?.url && !isAutoQualityMode && _uiState.value.errorMessage == null) return
 
-        val resumePos = player.currentPosition.coerceAtLeast(0L)
-        val shouldResume = player.playWhenReady
+        val resumePos = player.currentPosition.coerceAtLeast(lastSavedPositionMs)
+        val shouldResume = player.playWhenReady || _uiState.value.errorMessage != null
+        val previousKey = lastWorkingSource?.let(::primaryStreamUrl)
+        recoveryCoordinator.beginQualitySwitch(previousKey)
+        pendingRecoveryBanner = null
+        isAutoQualityMode = false
         selectedVideoStream = videoStream
         applyTrackSwitch(newSource, resumePos, shouldResume)
+    }
+
+    fun selectAutoQuality() {
+        val details = currentDetails ?: return
+        val resumePos = player.currentPosition.coerceAtLeast(lastSavedPositionMs)
+        val shouldResume = player.playWhenReady || _uiState.value.errorMessage != null
+        val selectedSource = StreamSelector.selectFallbackPlaybackSource(
+            details = details,
+            rejectedUrls = rejectedStreamUrls,
+            preferredAudio = selectedAudioStream
+        ) ?: StreamSelector.selectBestPlaybackSource(details = details) ?: return
+
+        recoveryCoordinator.resetForNewVideo()
+        pendingRecoveryBanner = null
+        isAutoQualityMode = true
+        syncSelectedStreamsFromSource(selectedSource, details)
+        applyTrackSwitch(selectedSource, resumePos, shouldResume)
+    }
+
+    fun clearQualityRecoveryMessage() {
+        recoveryBannerJob?.cancel()
+        recoveryBannerJob = null
+        _uiState.update { it.copy(qualityRecoveryMessage = null) }
     }
 
     fun selectAudio(audioStream: AudioStreamFormat) {
@@ -737,6 +838,9 @@ class YouPremPlayerController(
                 sourceLabel = sourceLabel(newSource),
                 isBuffering = true,
                 errorMessage = null,
+                qualityErrorTitle = null,
+                isQualitySwitchError = false,
+                isAutoQualityMode = isAutoQualityMode,
                 debugDiagnostic = null,
                 selectedVideoUrl = selectedVideoStream?.url,
                 selectedAudioUrl = selectedAudioStream?.url,
@@ -1167,6 +1271,7 @@ class YouPremPlayerController(
         httpInfo: HttpFailureInfo?
     ) {
         hasAttemptedAutoRefresh = true
+        val capturedGeneration = recoveryCoordinator.generation
         lastSavedPositionMs = resumePositionMs
         Log.d(
             TAG,
@@ -1178,6 +1283,8 @@ class YouPremPlayerController(
                 isBuffering = true,
                 isPlaying = false,
                 errorMessage = null,
+                qualityErrorTitle = null,
+                isQualitySwitchError = false,
                 debugDiagnostic = null
             )
         }
@@ -1193,6 +1300,11 @@ class YouPremPlayerController(
                 null
             }
 
+            if (recoveryCoordinator.isStale(capturedGeneration)) {
+                Log.d(TAG, "[$instanceId/$playerId] Ignoring stale stream refresh callback")
+                return@launch
+            }
+
             if (freshSource != null && !isSourceUrlRejected(freshSource)) {
                 Log.d(TAG, "[$instanceId/$playerId] Stream refresh succeeded: ${sourceTypeName(freshSource)} (${sourceLabel(freshSource)})")
                 currentSource = freshSource
@@ -1202,6 +1314,8 @@ class YouPremPlayerController(
                         sourceLabel = sourceLabel(freshSource),
                         isBuffering = true,
                         errorMessage = null,
+                        qualityErrorTitle = null,
+                        isQualitySwitchError = false,
                         debugDiagnostic = null,
                         playbackSpeed = activeSpeed
                     )
@@ -1214,13 +1328,17 @@ class YouPremPlayerController(
             } else {
                 Log.w(TAG, "[$instanceId/$playerId] Stream refresh returned null or already-rejected URL; checking distinct format fallback")
                 if (
-                    httpInfo?.responseCode == 403 &&
                     !hasAttemptedFormatFallback &&
-                    attemptDistinctFormatFallback(resumePositionMs, shouldResume)
+                    attemptDistinctFormatFallback(resumePositionMs, shouldResume, isAutoFallback = true)
                 ) {
                     return@launch
                 }
-                showPlaybackError(originalError, httpInfo, resumePositionMs)
+                showPlaybackError(
+                    error = originalError,
+                    httpInfo = httpInfo,
+                    positionMs = resumePositionMs,
+                    qualitySwitchFailed = recoveryCoordinator.inQualitySwitch
+                )
             }
         }
     }
@@ -1228,7 +1346,10 @@ class YouPremPlayerController(
     private fun showPlaybackError(
         error: PlaybackException,
         httpInfo: HttpFailureInfo?,
-        positionMs: Long
+        positionMs: Long,
+        qualitySwitchFailed: Boolean = false,
+        overrideTitle: String? = null,
+        overrideMessage: String? = null
     ) {
         val diagnostic = if (BuildConfig.DEBUG) {
             val httpPart = httpInfo?.responseCode?.let { "HTTP $it" } ?: "non-HTTP"
@@ -1245,7 +1366,9 @@ class YouPremPlayerController(
             it.copy(
                 isBuffering = false,
                 isPlaying = false,
-                errorMessage = mapPlaybackError(error, httpInfo),
+                errorMessage = overrideMessage ?: mapPlaybackError(error, httpInfo),
+                qualityErrorTitle = overrideTitle ?: if (qualitySwitchFailed) "Can't play this quality" else null,
+                isQualitySwitchError = qualitySwitchFailed,
                 debugDiagnostic = diagnostic
             )
         }
@@ -1253,7 +1376,8 @@ class YouPremPlayerController(
 
     private fun attemptDistinctFormatFallback(
         resumePositionMs: Long,
-        shouldResume: Boolean
+        shouldResume: Boolean,
+        isAutoFallback: Boolean = false
     ): Boolean {
         val details = currentDetails ?: return false
         val fallback = StreamSelector.selectFallbackPlaybackSource(
@@ -1263,12 +1387,76 @@ class YouPremPlayerController(
         ) ?: return false
 
         hasAttemptedFormatFallback = true
+        if (isAutoFallback) {
+            isAutoQualityMode = true
+        }
+        syncSelectedStreamsFromSource(fallback, details)
+        pendingRecoveryBanner = buildRecoveryBanner(selectedVideoStream)
         Log.w(
             TAG,
-            "[$instanceId/$playerId] HTTP 403 fallback switching to distinct ${sourceTypeName(fallback)} (${sourceLabel(fallback)})"
+            "[$instanceId/$playerId] Fallback switching to distinct ${sourceTypeName(fallback)} (${sourceLabel(fallback)})"
         )
         applyTrackSwitch(fallback, resumePositionMs, shouldResume)
         return true
+    }
+
+    private fun recordCurrentStreamAsWorking() {
+        val source = currentSource ?: return
+        lastWorkingSource = source
+        lastWorkingVideoStream = selectedVideoStream
+        lastWorkingAudioStream = selectedAudioStream
+        recoveryCoordinator.markPlaybackRecovered()
+    }
+
+    private fun showTransientRecoveryBanner(message: String) {
+        recoveryBannerJob?.cancel()
+        _uiState.update { it.copy(qualityRecoveryMessage = message) }
+        recoveryBannerJob = scope.launch {
+            delay(3_500L)
+            _uiState.update { it.copy(qualityRecoveryMessage = null) }
+        }
+    }
+
+    private fun buildRecoveryBanner(videoStream: VideoStreamFormat?): String {
+        val res = videoStream?.resolution?.takeIf { it.isNotBlank() }
+        return if (res != null) {
+            "Switched to $res for smoother playback"
+        } else {
+            "Quality automatically adjusted"
+        }
+    }
+
+    private fun primaryStreamUrl(source: PlaybackSource): String = when (source) {
+        is PlaybackSource.Dash -> source.manifestUrl
+        is PlaybackSource.Hls -> source.manifestUrl
+        is PlaybackSource.ProgressiveMuxed -> source.videoUrl
+        is PlaybackSource.AdaptiveMerged -> source.videoUrl
+    }
+
+    private fun classifyPlaybackFailure(
+        error: PlaybackException,
+        httpInfo: HttpFailureInfo?
+    ): QualityRecoveryFailureKind {
+        val code = httpInfo?.responseCode
+        if (code == 403 || code == 404 || code == 410) {
+            return QualityRecoveryFailureKind.EXPIRED_OR_FORBIDDEN
+        }
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
+                QualityRecoveryFailureKind.CODEC_OR_DECODER
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                QualityRecoveryFailureKind.NETWORK
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ->
+                QualityRecoveryFailureKind.MANIFEST_OR_SOURCE
+            else -> QualityRecoveryFailureKind.UNKNOWN
+        }
     }
 
     private fun recordRejectedUrl(source: PlaybackSource?, httpInfo: HttpFailureInfo?) {

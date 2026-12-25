@@ -216,6 +216,7 @@ fun YouPremNavHost(
             interestPreferencesStore = interestStore,
             followingStore = followingStore,
             watchHistoryStore = watchHistoryStore,
+            searchHistoryStore = searchHistoryStore,
             trendingRepository = trendingRepository
         )
     )

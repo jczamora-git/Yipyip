@@ -98,6 +98,8 @@ enum class SettingsTab(val label: String) {
     SPEED("Speed")
 }
 
+private const val AUTO_QUALITY_SENTINEL = "__auto__"
+
 private val PortraitSheetSurface = Color(0xFF141418)
 
 /**
@@ -114,11 +116,13 @@ fun PlayerSettingsOverlay(
     isFullscreen: Boolean,
     details: VideoDetails?,
     selectedVideoUrl: String?,
+    isAutoQualityMode: Boolean = true,
     selectedAudioUrl: String?,
     selectedSubtitle: SubtitleTrack?,
     currentSpeed: Float,
     onApply: (
         video: VideoStreamFormat?,
+        selectAuto: Boolean,
         audio: AudioStreamFormat?,
         subtitleChanged: Boolean,
         subtitle: SubtitleTrack?,
@@ -131,8 +135,9 @@ fun PlayerSettingsOverlay(
     val useFullscreenOverlay = isFullscreen || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     // Snapshot staged selections each time the overlay opens.
+    val initialVideoSelection = if (isAutoQualityMode) AUTO_QUALITY_SENTINEL else selectedVideoUrl
     var activeTab by remember(visible) { mutableStateOf(SettingsTab.QUALITY) }
-    var draftVideoUrl by remember(visible, selectedVideoUrl) { mutableStateOf(selectedVideoUrl) }
+    var draftVideoUrl by remember(visible, selectedVideoUrl, isAutoQualityMode) { mutableStateOf(initialVideoSelection) }
     var draftAudioUrl by remember(visible, selectedAudioUrl) { mutableStateOf(selectedAudioUrl) }
     var draftSubtitle by remember(visible, selectedSubtitle) { mutableStateOf(selectedSubtitle) }
     var draftSpeed by remember(visible, currentSpeed) { mutableStateOf(currentSpeed) }
@@ -146,7 +151,8 @@ fun PlayerSettingsOverlay(
     val availableSubtitles = details?.subtitles.orEmpty()
 
     fun commitApply() {
-        val videoToApply = if (draftVideoUrl != selectedVideoUrl) {
+        val selectAuto = draftVideoUrl == AUTO_QUALITY_SENTINEL && !isAutoQualityMode
+        val videoToApply = if (draftVideoUrl != AUTO_QUALITY_SENTINEL && (draftVideoUrl != selectedVideoUrl || isAutoQualityMode)) {
             availableQualities.firstOrNull { it.url == draftVideoUrl }
         } else {
             null
@@ -162,7 +168,7 @@ fun PlayerSettingsOverlay(
         } else {
             null
         }
-        onApply(videoToApply, audioToApply, subtitleChanged, draftSubtitle, speedToApply)
+        onApply(videoToApply, selectAuto, audioToApply, subtitleChanged, draftSubtitle, speedToApply)
         onDismiss()
     }
 
@@ -656,6 +662,14 @@ private fun SettingsTabContent(
                 EmptyPanelMessage("No selectable quality formats available.")
             } else {
                 LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
+                    item(key = AUTO_QUALITY_SENTINEL) {
+                        SelectableRow(
+                            title = "Auto (Recommended)",
+                            subtitle = "Selects the best compatible stream",
+                            selected = draftVideoUrl == AUTO_QUALITY_SENTINEL,
+                            onClick = { onSelectVideoUrl(AUTO_QUALITY_SENTINEL) }
+                        )
+                    }
                     items(qualities, key = { it.url }) { stream ->
                         val fpsTag = if (stream.fps >= 50) " ${stream.fps}fps" else ""
                         val label = "${stream.resolution}$fpsTag"

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.jeizi.youprem.data.local.SearchHistoryStore
 import com.jeizi.youprem.data.local.WatchHistoryStore
 import com.jeizi.youprem.data.model.ExtractorResult
+import com.jeizi.youprem.data.model.VideoSummary
 import com.jeizi.youprem.data.repository.ExtractorRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.schabi.newpipe.extractor.Page
 
 class SearchViewModel(
     private val repository: ExtractorRepository,
@@ -36,6 +38,10 @@ class SearchViewModel(
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var searchGeneration: Long = 0L
+    private var activeResultsQuery: String = ""
+    private var nextResultsPage: Page? = null
     private var suggestionJob: Job? = null
     private var suggestionGeneration: Long = 0L
 
@@ -67,10 +73,17 @@ class SearchViewModel(
         val trimmed = query.trim()
         val prevTrimmed = _uiState.value.query.trim()
 
+        if (trimmed != prevTrimmed) {
+            cancelActiveSearch()
+        }
+
         _uiState.update {
             it.copy(
                 query = query,
                 hasSearched = if (trimmed != prevTrimmed) false else it.hasSearched,
+                hasMoreResults = if (trimmed != prevTrimmed) false else it.hasMoreResults,
+                isLoadingMore = if (trimmed != prevTrimmed) false else it.isLoadingMore,
+                loadMoreError = if (trimmed != prevTrimmed) null else it.loadMoreError,
                 errorMessage = if (trimmed != prevTrimmed) null else it.errorMessage
             )
         }
@@ -85,6 +98,9 @@ class SearchViewModel(
                     suggestions = emptyList(),
                     suggestionsError = false,
                     results = emptyList(),
+                    hasMoreResults = false,
+                    isLoadingMore = false,
+                    loadMoreError = null,
                     errorMessage = null
                 )
             }
@@ -182,8 +198,18 @@ class SearchViewModel(
         suggestionGeneration++
     }
 
-    fun clearQuery() {
+    private fun cancelActiveSearch() {
         searchJob?.cancel()
+        searchJob = null
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        searchGeneration++
+        nextResultsPage = null
+        activeResultsQuery = ""
+    }
+
+    fun clearQuery() {
+        cancelActiveSearch()
         cancelSuggestions()
         _uiState.update {
             it.copy(
@@ -194,6 +220,9 @@ class SearchViewModel(
                 suggestions = emptyList(),
                 suggestionsError = false,
                 results = emptyList(),
+                hasMoreResults = false,
+                isLoadingMore = false,
+                loadMoreError = null,
                 errorMessage = null
             )
         }
@@ -225,41 +254,121 @@ class SearchViewModel(
         if (currentQuery.isEmpty()) return
 
         cancelSuggestions()
+        cancelActiveSearch()
         historyStore?.addQuery(currentQuery)
 
-        searchJob?.cancel()
+        val gen = searchGeneration
+        activeResultsQuery = currentQuery
         _uiState.update {
             it.copy(
                 isLoading = true,
                 hasSearched = true,
                 isLoadingSuggestions = false,
                 suggestionsError = false,
+                results = emptyList(),
+                hasMoreResults = false,
+                isLoadingMore = false,
+                loadMoreError = null,
                 errorMessage = null
             )
         }
 
         searchJob = viewModelScope.launch {
-            when (val result = repository.searchVideos(currentQuery)) {
+            val result = try {
+                repository.searchVideosPage(currentQuery)
+            } catch (e: CancellationException) {
+                throw e
+            }
+            if (gen != searchGeneration) return@launch
+
+            when (result) {
                 is ExtractorResult.Success -> {
+                    val (items, nextPage) = result.data
+                    val deduped = items.distinctBy(::canonicalVideoKey)
+                    nextResultsPage = nextPage
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            results = result.data,
+                            results = deduped,
+                            hasMoreResults = nextPage != null,
+                            isLoadingMore = false,
+                            loadMoreError = null,
                             errorMessage = null
                         )
                     }
                 }
                 is ExtractorResult.Failure -> {
+                    nextResultsPage = null
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             results = emptyList(),
+                            hasMoreResults = false,
+                            isLoadingMore = false,
+                            loadMoreError = null,
                             errorMessage = result.error.message
                         )
                     }
                 }
             }
         }
+    }
+
+    fun loadMoreResults() {
+        val snapshot = _uiState.value
+        val page = nextResultsPage ?: return
+        val query = activeResultsQuery
+        if (query.isBlank() || query != snapshot.query.trim()) return
+        if (snapshot.isLoading || snapshot.isLoadingMore) return
+
+        val gen = searchGeneration
+        _uiState.update {
+            it.copy(
+                isLoadingMore = true,
+                loadMoreError = null
+            )
+        }
+
+        loadMoreJob = viewModelScope.launch {
+            val result = try {
+                repository.getMoreSearchVideos(query, page)
+            } catch (e: CancellationException) {
+                throw e
+            }
+            if (gen != searchGeneration || activeResultsQuery != query) return@launch
+
+            when (result) {
+                is ExtractorResult.Success -> {
+                    val (incoming, rawNextPage) = result.data
+                    val existingKeys = _uiState.value.results.mapTo(HashSet(), ::canonicalVideoKey)
+                    val appended = incoming.filter { video -> existingKeys.add(canonicalVideoKey(video)) }
+                    // Guard against extractors repeating the same continuation token indefinitely.
+                    val nextPage = if (rawNextPage == null || rawNextPage == page) null else rawNextPage
+                    nextResultsPage = nextPage
+                    _uiState.update {
+                        it.copy(
+                            results = if (appended.isEmpty()) it.results else it.results + appended,
+                            hasMoreResults = nextPage != null,
+                            isLoadingMore = false,
+                            loadMoreError = null
+                        )
+                    }
+                }
+                is ExtractorResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingMore = false,
+                            loadMoreError = result.error.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun canonicalVideoKey(video: VideoSummary): String {
+        val normalizedId = video.id.trim()
+        return if (normalizedId.isNotEmpty()) normalizedId else video.url.trim()
     }
 
     class Factory(

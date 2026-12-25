@@ -34,8 +34,11 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,6 +85,9 @@ import com.jeizi.youprem.core.design.YipyipLogo
 import com.jeizi.youprem.data.local.PlaybackPreferencesStore
 import com.jeizi.youprem.data.local.SearchHistoryStore
 import com.jeizi.youprem.data.local.WatchHistoryStore
+import com.jeizi.youprem.feature.updates.AppVersionBottomSheet
+import com.jeizi.youprem.feature.updates.InstalledAppVersion
+import com.jeizi.youprem.feature.updates.UpdateState
 
 private val DestructiveActionColor = Color(0xFFFF6B7A)
 
@@ -91,6 +97,20 @@ fun AppSettingsScreen(
     watchHistoryStore: WatchHistoryStore?,
     searchHistoryStore: SearchHistoryStore?,
     playbackPreferencesStore: PlaybackPreferencesStore? = null,
+    isPipSupported: Boolean = false,
+    isPipDeviceFeaturePresent: Boolean = true,
+    isSystemPipPermissionAllowed: Boolean = true,
+    onManagePipPermission: () -> Unit = {},
+    installedVersion: InstalledAppVersion = InstalledAppVersion(
+        versionName = YipyipAppInfo.VERSION_NAME,
+        versionCode = YipyipAppInfo.VERSION_CODE.toLong(),
+        packageName = YipyipAppInfo.APPLICATION_ID,
+        isDebugSigned = false
+    ),
+    updateState: UpdateState = UpdateState.Idle,
+    isUpdateSheetVisible: Boolean = false,
+    onCheckForUpdates: () -> Unit = {},
+    onViewAvailableUpdate: () -> Unit = {},
     onOpenPlayerGuide: () -> Unit = {},
     onOpenExploreYipyip: () -> Unit = {},
     onReplayIntro: () -> Unit = {},
@@ -100,9 +120,13 @@ fun AppSettingsScreen(
     val backgroundPlaybackEnabled by (playbackPreferencesStore?.backgroundPlaybackEnabled
         ?: remember { kotlinx.coroutines.flow.MutableStateFlow(true) })
         .collectAsStateWithLifecycle()
+    val pipEnabled by (playbackPreferencesStore?.pipEnabled
+        ?: remember { kotlinx.coroutines.flow.MutableStateFlow(true) })
+        .collectAsStateWithLifecycle()
 
     var confirmClearWatchHistory by remember { mutableStateOf(false) }
     var confirmClearSearchHistory by remember { mutableStateOf(false) }
+    var showAppVersionSheet by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -188,6 +212,149 @@ fun AppSettingsScreen(
                         )
                     }
                 }
+
+                item {
+                    val pipSubtitle = when {
+                        !isPipDeviceFeaturePresent -> "Picture-in-Picture is not supported on this device."
+                        !isPipSupported -> "Available in the installed Yipyip app."
+                        !isSystemPipPermissionAllowed -> "Allow PiP in Android Settings to use floating video."
+                        else -> "Keep videos in a floating window."
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(FloatingSurface)
+                            .clickable(enabled = isPipSupported) {
+                                playbackPreferencesStore.setPipEnabled(!pipEnabled)
+                            }
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = "Picture-in-Picture",
+                            tint = if (isPipSupported) PlayerLavender else TextMuted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Picture-in-Picture",
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                                color = if (isPipSupported) TextPrimary else TextSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = pipSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isPipSupported) TextSecondary else TextMuted
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Switch(
+                            checked = isPipSupported && pipEnabled,
+                            enabled = isPipSupported,
+                            onCheckedChange = { playbackPreferencesStore.setPipEnabled(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = AmoledBlack,
+                                checkedTrackColor = PlayerLavender,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = SheetSurface,
+                                disabledCheckedThumbColor = TextMuted,
+                                disabledCheckedTrackColor = SheetSurface,
+                                disabledUncheckedThumbColor = TextMuted,
+                                disabledUncheckedTrackColor = SheetSurface
+                            )
+                        )
+                    }
+                }
+
+                item {
+                    val manageSubtitle = when {
+                        !isPipDeviceFeaturePresent -> "Picture-in-Picture is not supported on this device."
+                        !isPipSupported -> "Available in the installed Yipyip app."
+                        !isSystemPipPermissionAllowed -> "System PiP access is currently off · tap to allow"
+                        else -> "Manage Android Picture-in-Picture access"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(FloatingSurface)
+                            .clickable(enabled = isPipSupported, onClick = onManagePipPermission)
+                            .padding(horizontal = 18.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = "Manage PiP Permission",
+                            tint = if (isPipSupported) PlayerLavender else TextMuted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Manage PiP Permission",
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                                color = if (isPipSupported) TextPrimary else TextSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = manageSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isPipSupported) TextSecondary else TextMuted
+                            )
+                        }
+                        if (isPipSupported) {
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // APP UPDATES
+            item {
+                SettingsSectionHeader("APP UPDATES", topPadding = 14.dp)
+            }
+
+            item {
+                val updateSubtitle = when (updateState) {
+                    UpdateState.Idle -> "Get the latest version from GitHub"
+                    UpdateState.Checking -> "Checking GitHub Releases..."
+                    is UpdateState.UpToDate -> "You're on the latest version"
+                    is UpdateState.NoPublishedUpdates -> "No published updates available"
+                    is UpdateState.CheckFailed -> updateState.message
+                    is UpdateState.UpdateAvailable -> "Update available: ${updateState.release.version}"
+                    is UpdateState.Downloading -> "Downloading update..."
+                    is UpdateState.DownloadFailed -> "Download failed · tap to retry"
+                    is UpdateState.Downloaded -> "Verifying update..."
+                    is UpdateState.ValidationFailed -> updateState.message
+                    is UpdateState.ReadyToInstall -> "Ready to install ${updateState.release.version}"
+                    is UpdateState.InstallPermissionRequired -> "Permission needed to install update"
+                }
+                SettingsRowItem(
+                    icon = Icons.Outlined.Refresh,
+                    title = "Check for Updates",
+                    subtitle = updateSubtitle,
+                    onClick = onCheckForUpdates
+                )
+            }
+
+            item {
+                SettingsRowItem(
+                    icon = Icons.Outlined.Info,
+                    title = "Current Version",
+                    subtitle = "Yipyip v${installedVersion.versionName}",
+                    onClick = { showAppVersionSheet = true }
+                )
             }
 
             // B. HELP & GUIDES
@@ -252,7 +419,7 @@ fun AppSettingsScreen(
             item {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Yipyip · v${YipyipAppInfo.VERSION_NAME}",
+                    text = "Yipyip · v${installedVersion.versionName}",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = TextMuted,
                     textAlign = TextAlign.Center,
@@ -260,6 +427,19 @@ fun AppSettingsScreen(
                 )
             }
         }
+    }
+
+    if (showAppVersionSheet && !isUpdateSheetVisible) {
+        AppVersionBottomSheet(
+            installedVersion = installedVersion,
+            updateState = updateState,
+            onCheckForUpdates = onCheckForUpdates,
+            onViewAvailableUpdate = {
+                showAppVersionSheet = false
+                onViewAvailableUpdate()
+            },
+            onDismiss = { showAppVersionSheet = false }
+        )
     }
 
     if (confirmClearWatchHistory) {

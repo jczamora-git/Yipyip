@@ -7,8 +7,8 @@ package com.jeizi.youprem.core.design
  */
 object YipyipAppInfo {
     const val APP_NAME = "Yipyip"
-    const val VERSION_NAME = "1.0.0"
-    const val VERSION_CODE = 2
+    const val VERSION_NAME = "1.1.0"
+    const val VERSION_CODE = 3
     const val APPLICATION_ID = "com.jeiziproductions.yipyip"
     const val REPOSITORY_URL = "https://github.com/jczamora-git/Yipyip"
 }

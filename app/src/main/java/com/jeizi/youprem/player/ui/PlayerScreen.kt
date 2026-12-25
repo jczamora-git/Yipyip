@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -143,6 +144,9 @@ fun PlayerScreen(
     isFullscreenOverride: Boolean? = null,
     onFullscreenChange: ((Boolean) -> Unit)? = null,
     manageLifecycleRelease: Boolean = true,
+    isInPipMode: Boolean = false,
+    canEnterPip: Boolean = false,
+    onEnterPip: () -> Unit = {},
     onSelectRelatedVideo: (VideoSummary) -> Unit = {},
     onLeavePlayer: () -> Unit = {},
     onBack: () -> Unit,
@@ -1068,8 +1072,9 @@ fun PlayerScreen(
                 .padding(end = 40.dp)
         )
 
-        // Main controls overlay (hidden during initial load, when locked, errored, panel open, or temp 2x hold).
-        val showControls = controlsVisible &&
+        // Main controls overlay (hidden in PiP, during initial load, when locked, errored, panel open, or temp 2x hold).
+        val showControls = !isInPipMode &&
+            controlsVisible &&
             !isInitialLoading &&
             !isLocked &&
             !playerGuideVisible &&
@@ -1140,6 +1145,21 @@ fun PlayerScreen(
                             )
                         }
                         Spacer(modifier = Modifier.weight(1f))
+                        if (canEnterPip) {
+                            IconButton(
+                                onClick = {
+                                    onEnterPip()
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PictureInPictureAlt,
+                                    contentDescription = "Enter Picture-in-Picture",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 activePanel = PlayerPanelType.SETTINGS
@@ -1344,6 +1364,19 @@ fun PlayerScreen(
                         }
                     }
                     if (isFullscreen) {
+                        if (canEnterPip) {
+                            IconButton(
+                                onClick = onEnterPip,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PictureInPictureAlt,
+                                    contentDescription = "Enter Picture-in-Picture",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = ::openPlayerGuide,
                             modifier = Modifier.size(48.dp)
@@ -1608,7 +1641,8 @@ fun PlayerScreen(
         }
 
         // Thin read-only progress bar along bottom edge when portrait controls are hidden.
-        val showPortraitEdgeProgress = !isFullscreen &&
+        val showPortraitEdgeProgress = !isInPipMode &&
+            !isFullscreen &&
             !showControls &&
             !isInitialLoading &&
             state.errorMessage == null &&
@@ -1633,7 +1667,7 @@ fun PlayerScreen(
         }
 
         // Top-center 2x speed boost / drag-to-lock / locked pill / drag-to-unlock / restored confirmation.
-        if (!isLocked && activePanel == null) {
+        if (!isInPipMode && !isLocked && activePanel == null) {
             SpeedBoostIndicator(
                 boostState = state.speedBoostState,
                 dragProgress = speedLockDragProgress,
@@ -1654,7 +1688,7 @@ fun PlayerScreen(
 
         // Minimal unlock affordance when player touch lock is enabled.
         AnimatedVisibility(
-            visible = isLocked,
+            visible = isLocked && !isInPipMode,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(180)),
             modifier = Modifier

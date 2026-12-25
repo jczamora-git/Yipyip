@@ -9,6 +9,7 @@ import com.jeizi.youprem.data.local.FollowingStore
 import com.jeizi.youprem.data.local.InterestPreferences
 import com.jeizi.youprem.data.local.InterestPreferencesStore
 import com.jeizi.youprem.data.local.SavedVideosStore
+import com.jeizi.youprem.data.local.SearchHistoryStore
 import com.jeizi.youprem.data.local.WatchHistoryEntry
 import com.jeizi.youprem.data.local.WatchHistoryStore
 import com.jeizi.youprem.data.model.ExtractorResult
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -47,6 +49,7 @@ class DiscoverViewModel(
     private val interestPreferencesStore: InterestPreferencesStore? = null,
     private val followingStore: FollowingStore? = null,
     private val watchHistoryStore: WatchHistoryStore? = null,
+    private val searchHistoryStore: SearchHistoryStore? = null,
     private val trendingRepository: TrendingRepository = TrendingRepository(repository)
 ) : ViewModel() {
 
@@ -111,9 +114,16 @@ class DiscoverViewModel(
 
     private var feedLoadJob: Job? = null
     private var filterLoadJob: Job? = null
+    private var watchActivityJob: Job? = null
+    private var searchActivityJob: Job? = null
     private val shelfMoreJobs = mutableMapOf<String, Job>()
     private var loadGeneration: Long = 0L
     private var filterGeneration: Long = 0L
+    private var watchActivityGeneration: Long = 0L
+    private var searchActivityGeneration: Long = 0L
+    private val activityFetchSemaphore = Semaphore(2)
+    private val watchActivityCache = mutableMapOf<String, List<VideoSummary>>()
+    private val searchActivityCache = mutableMapOf<String, List<VideoSummary>>()
 
     init {
         if (savedVideosStore != null) {
@@ -135,6 +145,47 @@ class DiscoverViewModel(
 
         val prefsFlow = interestPreferencesStore?.preferences
             ?: MutableStateFlow(InterestPreferences())
+        val watchFlow = watchHistoryStore?.entries
+            ?: MutableStateFlow(emptyList<WatchHistoryEntry>())
+        val searchFlow = searchHistoryStore?.recentQueries
+            ?: MutableStateFlow(emptyList<String>())
+
+        // Observe watch history + activity preference independently.
+        viewModelScope.launch {
+            combine(
+                watchFlow,
+                prefsFlow.map { it.useActivityForRecommendations }.distinctUntilChanged()
+            ) { entries, enabled -> entries to enabled }
+                .collect { (entries, enabled) ->
+                    if (!enabled || entries.isEmpty()) {
+                        watchActivityJob?.cancel()
+                        watchActivityGeneration++
+                        watchActivityCache.clear()
+                        _uiState.update { it.copy(becauseYouWatched = emptyList()) }
+                    } else {
+                        refreshWatchActivityRecommendations(entries)
+                    }
+                }
+        }
+
+        // Observe submitted search history + activity preference independently.
+        viewModelScope.launch {
+            combine(
+                searchFlow,
+                prefsFlow.map { it.useActivityForRecommendations }.distinctUntilChanged()
+            ) { queries, enabled -> queries to enabled }
+                .collect { (queries, enabled) ->
+                    if (!enabled || queries.isEmpty()) {
+                        searchActivityJob?.cancel()
+                        searchActivityGeneration++
+                        searchActivityCache.clear()
+                        _uiState.update { it.copy(inspiredBySearches = emptyList()) }
+                    } else {
+                        refreshSearchActivityRecommendations(queries)
+                    }
+                }
+        }
+
         val followedFlow = followingStore?.followed
             ?: MutableStateFlow(emptyList<FollowedCreator>())
         val pinnedUrlsFlow = followingStore?.pinnedUrls
@@ -1072,12 +1123,134 @@ class DiscoverViewModel(
             .take(MAX_CONTINUE_WATCHING_ITEMS)
     }
 
+    private fun refreshWatchActivityRecommendations(entries: List<WatchHistoryEntry>) {
+        val seeds = ActivityRecommendationEngine.selectWatchSeeds(entries)
+        if (seeds.isEmpty()) {
+            watchActivityJob?.cancel()
+            watchActivityGeneration++
+            _uiState.update { it.copy(becauseYouWatched = emptyList()) }
+            return
+        }
+
+        val watchedKeys = entries.mapTo(HashSet()) {
+            ActivityRecommendationEngine.canonicalVideoKey(it.id, it.url)
+        }
+        val gen = ++watchActivityGeneration
+        watchActivityJob?.cancel()
+        watchActivityJob = viewModelScope.launch {
+            val collected = mutableListOf<ActivityCandidate>()
+            coroutineScope {
+                seeds.map { seed ->
+                    async {
+                        activityFetchSemaphore.withPermit {
+                            val cacheKey = seed.entry.url
+                            val videos = watchActivityCache[cacheKey] ?: run {
+                                val related = when (val details = repository.getVideoDetails(seed.entry.url)) {
+                                    is ExtractorResult.Success -> details.data.relatedVideos
+                                    is ExtractorResult.Failure -> emptyList()
+                                }
+                                val fetched = if (related.isNotEmpty()) {
+                                    related
+                                } else {
+                                    val fallbackQuery = ActivityRecommendationEngine.buildWatchFallbackQuery(seed.entry)
+                                    when (val res = repository.searchVideos(fallbackQuery)) {
+                                        is ExtractorResult.Success -> res.data
+                                        is ExtractorResult.Failure -> emptyList()
+                                    }
+                                }
+                                if (fetched.isNotEmpty()) {
+                                    watchActivityCache[cacheKey] = fetched
+                                }
+                                fetched
+                            }
+                            videos.map { video ->
+                                ActivityCandidate(
+                                    video = video,
+                                    seedKey = cacheKey,
+                                    seedScore = seed.score
+                                )
+                            }
+                        }
+                    }
+                }.forEach { deferred ->
+                    collected.addAll(runCatching { deferred.await() }.getOrDefault(emptyList()))
+                }
+            }
+
+            if (gen != watchActivityGeneration) return@launch
+            if (interestPreferencesStore?.preferences?.value?.useActivityForRecommendations == false) return@launch
+
+            val ranked = ActivityRecommendationEngine.rankCandidates(
+                candidates = collected,
+                watchedVideoKeys = watchedKeys
+            )
+            _uiState.update { it.copy(becauseYouWatched = ranked) }
+        }
+    }
+
+    private fun refreshSearchActivityRecommendations(queries: List<String>) {
+        val seeds = ActivityRecommendationEngine.selectSearchSeeds(queries)
+        if (seeds.isEmpty()) {
+            searchActivityJob?.cancel()
+            searchActivityGeneration++
+            _uiState.update { it.copy(inspiredBySearches = emptyList()) }
+            return
+        }
+
+        val watchedKeys = watchHistoryStore?.entries?.value.orEmpty().mapTo(HashSet()) {
+            ActivityRecommendationEngine.canonicalVideoKey(it.id, it.url)
+        }
+        val gen = ++searchActivityGeneration
+        searchActivityJob?.cancel()
+        searchActivityJob = viewModelScope.launch {
+            val collected = mutableListOf<ActivityCandidate>()
+            coroutineScope {
+                seeds.map { seed ->
+                    async {
+                        activityFetchSemaphore.withPermit {
+                            val normKey = seed.query.trim().lowercase()
+                            val videos = searchActivityCache[normKey] ?: run {
+                                val fetched = when (val res = repository.searchVideos(seed.query)) {
+                                    is ExtractorResult.Success -> res.data
+                                    is ExtractorResult.Failure -> emptyList()
+                                }
+                                if (fetched.isNotEmpty()) {
+                                    searchActivityCache[normKey] = fetched
+                                }
+                                fetched
+                            }
+                            videos.map { video ->
+                                ActivityCandidate(
+                                    video = video,
+                                    seedKey = normKey,
+                                    seedScore = seed.score
+                                )
+                            }
+                        }
+                    }
+                }.forEach { deferred ->
+                    collected.addAll(runCatching { deferred.await() }.getOrDefault(emptyList()))
+                }
+            }
+
+            if (gen != searchActivityGeneration) return@launch
+            if (interestPreferencesStore?.preferences?.value?.useActivityForRecommendations == false) return@launch
+
+            val ranked = ActivityRecommendationEngine.rankCandidates(
+                candidates = collected,
+                watchedVideoKeys = watchedKeys
+            )
+            _uiState.update { it.copy(inspiredBySearches = ranked) }
+        }
+    }
+
     class Factory(
         private val repository: ExtractorRepository,
         private val savedVideosStore: SavedVideosStore? = null,
         private val interestPreferencesStore: InterestPreferencesStore? = null,
         private val followingStore: FollowingStore? = null,
         private val watchHistoryStore: WatchHistoryStore? = null,
+        private val searchHistoryStore: SearchHistoryStore? = null,
         private val trendingRepository: TrendingRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -1088,6 +1261,7 @@ class DiscoverViewModel(
                 interestPreferencesStore = interestPreferencesStore,
                 followingStore = followingStore,
                 watchHistoryStore = watchHistoryStore,
+                searchHistoryStore = searchHistoryStore,
                 trendingRepository = trendingRepository ?: TrendingRepository(repository)
             ) as T
         }

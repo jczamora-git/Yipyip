@@ -15,6 +15,8 @@ import com.jeizi.youprem.data.local.SearchHistoryStore
 import com.jeizi.youprem.data.local.WatchHistoryStore
 import com.jeizi.youprem.data.repository.ExtractorRepository
 import com.jeizi.youprem.data.repository.NewPipeExtractorRepository
+import com.jeizi.youprem.feature.updates.UpdatePreferencesStore
+import com.jeizi.youprem.feature.updates.UpdateRepository
 
 class YouPremApplication : Application(), SingletonImageLoader.Factory {
 
@@ -48,6 +50,14 @@ class YouPremApplication : Application(), SingletonImageLoader.Factory {
 
     val playbackPreferencesStore: PlaybackPreferencesStore by lazy {
         PlaybackPreferencesStore(this)
+    }
+
+    val updateRepository: UpdateRepository by lazy {
+        UpdateRepository()
+    }
+
+    val updatePreferencesStore: UpdatePreferencesStore by lazy {
+        UpdatePreferencesStore(this)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

@@ -348,6 +348,30 @@ fun DiscoverScreen(
                         }
                     }
 
+                    if (state.becauseYouWatched.isNotEmpty()) {
+                        item(key = "because_you_watched_shelf") {
+                            Spacer(modifier = Modifier.height(30.dp))
+                            DiscoverVideoShelf(
+                                title = "Because You Watched",
+                                subtitle = "Inspired by your recent watch activity",
+                                videos = state.becauseYouWatched,
+                                onVideoClick = onVideoClick
+                            )
+                        }
+                    }
+
+                    if (state.inspiredBySearches.isNotEmpty()) {
+                        item(key = "inspired_by_searches_shelf") {
+                            Spacer(modifier = Modifier.height(30.dp))
+                            DiscoverVideoShelf(
+                                title = "Inspired by Your Searches",
+                                subtitle = "Based on topics you recently searched",
+                                videos = state.inspiredBySearches,
+                                onVideoClick = onVideoClick
+                            )
+                        }
+                    }
+
                     if (state.trendingVideos.isNotEmpty()) {
                         item(key = "trending_now_shelf") {
                             Spacer(modifier = Modifier.height(30.dp))

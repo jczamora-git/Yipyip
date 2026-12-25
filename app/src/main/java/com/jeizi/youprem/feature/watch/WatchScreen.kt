@@ -80,7 +80,10 @@ fun WatchScreen(
     controller: YouPremPlayerController,
     onLeaveWatchPage: () -> Unit,
     onBack: () -> Unit,
-    onCreatorClick: (String) -> Unit = {}
+    onCreatorClick: (String) -> Unit = {},
+    isInPipMode: Boolean = false,
+    canEnterPip: Boolean = false,
+    onEnterPip: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -153,7 +156,7 @@ fun WatchScreen(
         }
     }
 
-    val playerContainerModifier = if (isFullscreen) {
+    val playerContainerModifier = if (isInPipMode || isFullscreen) {
         Modifier.fillMaxSize()
     } else {
         Modifier
@@ -184,6 +187,9 @@ fun WatchScreen(
                             isFullscreenOverride = isFullscreen,
                             onFullscreenChange = { isFullscreen = it },
                             manageLifecycleRelease = false,
+                            isInPipMode = isInPipMode,
+                            canEnterPip = canEnterPip,
+                            onEnterPip = onEnterPip,
                             onSelectRelatedVideo = { related ->
                                 isFullscreen = false
                                 viewModel.switchVideo(related.url)
@@ -208,7 +214,7 @@ fun WatchScreen(
                 }
             }
 
-            if (!isFullscreen) {
+            if (!isFullscreen && !isInPipMode) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

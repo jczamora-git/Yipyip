@@ -496,8 +496,11 @@ fun PlaybackSpeedSheet(
 @Composable
 fun PlayerErrorOverlay(
     message: String,
+    title: String? = null,
     debugDiagnostic: String? = null,
     onRetry: () -> Unit,
+    onTryAuto: (() -> Unit)? = null,
+    onChangeQuality: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -505,20 +508,30 @@ fun PlayerErrorOverlay(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
             .background(PlayerSurfaceOverlay)
-            .padding(horizontal = 28.dp, vertical = 24.dp),
+            .padding(horizontal = 24.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
             imageVector = Icons.Default.ErrorOutline,
             contentDescription = null,
             tint = PlayerLavender,
-            modifier = Modifier.size(36.dp)
+            modifier = Modifier.size(34.dp)
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        if (!title.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
-            color = TextPrimary,
+            color = TextSecondary,
             textAlign = TextAlign.Center
         )
         if (!debugDiagnostic.isNullOrBlank()) {
@@ -530,7 +543,29 @@ fun PlayerErrorOverlay(
                 textAlign = TextAlign.Center
             )
         }
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onTryAuto != null) {
+                Button(
+                    onClick = onTryAuto,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PlayerLavender,
+                        contentColor = AmoledBlack
+                    )
+                ) {
+                    Text("Try Auto", fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (onChangeQuality != null) {
+                TextButton(onClick = onChangeQuality) {
+                    Text("Change Quality", color = PlayerLavender, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -538,15 +573,8 @@ fun PlayerErrorOverlay(
             TextButton(onClick = onBack) {
                 Text("Back", color = TextSecondary)
             }
-            Button(
-                onClick = onRetry,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PlayerLavender,
-                    contentColor = AmoledBlack
-                )
-            ) {
-                Text("Retry", fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = onRetry) {
+                Text("Retry", color = TextPrimary, fontWeight = FontWeight.SemiBold)
             }
         }
     }

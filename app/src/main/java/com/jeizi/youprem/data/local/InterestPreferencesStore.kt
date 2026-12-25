@@ -20,6 +20,7 @@ data class InterestPreferences(
     val customTopicsByInterest: Map<String, List<String>> = emptyMap(),
     val onboardingStatus: OnboardingStatus = OnboardingStatus.NOT_STARTED,
     val appIntroCompleted: Boolean = false,
+    val useActivityForRecommendations: Boolean = true,
     val lastUpdatedMs: Long = 0L
 ) {
     fun customTopicsFor(interestId: String): List<String> =
@@ -52,6 +53,15 @@ class InterestPreferencesStore(context: Context) {
         update {
             it.copy(
                 appIntroCompleted = true,
+                lastUpdatedMs = System.currentTimeMillis()
+            )
+        }
+    }
+
+    fun setUseActivityForRecommendations(enabled: Boolean) {
+        update {
+            it.copy(
+                useActivityForRecommendations = enabled,
                 lastUpdatedMs = System.currentTimeMillis()
             )
         }
@@ -131,6 +141,7 @@ class InterestPreferencesStore(context: Context) {
             customTopicsByInterest = readCustomTopicsMap(KEY_CUSTOM_TOPICS),
             onboardingStatus = status,
             appIntroCompleted = introCompleted,
+            useActivityForRecommendations = prefs.getBoolean(KEY_USE_ACTIVITY_RECOMMENDATIONS, true),
             lastUpdatedMs = prefs.getLong(KEY_LAST_UPDATED, 0L)
         )
     }
@@ -142,6 +153,7 @@ class InterestPreferencesStore(context: Context) {
             .putString(KEY_CUSTOM_TOPICS, writeCustomTopicsMap(data.customTopicsByInterest))
             .putString(KEY_ONBOARDING_STATUS, data.onboardingStatus.name)
             .putBoolean(KEY_APP_INTRO_COMPLETED, data.appIntroCompleted)
+            .putBoolean(KEY_USE_ACTIVITY_RECOMMENDATIONS, data.useActivityForRecommendations)
             .putLong(KEY_LAST_UPDATED, data.lastUpdatedMs)
             .apply()
     }
@@ -231,6 +243,7 @@ class InterestPreferencesStore(context: Context) {
         private const val KEY_CUSTOM_TOPICS = "custom_topics_by_interest_json"
         private const val KEY_ONBOARDING_STATUS = "onboarding_status"
         private const val KEY_APP_INTRO_COMPLETED = "app_intro_completed_v1"
+        private const val KEY_USE_ACTIVITY_RECOMMENDATIONS = "use_activity_recommendations"
         private const val KEY_LAST_UPDATED = "last_updated_ms"
         const val MAX_TOPIC_LENGTH = 40
         const val MAX_CUSTOM_TOPICS_PER_INTEREST = 8

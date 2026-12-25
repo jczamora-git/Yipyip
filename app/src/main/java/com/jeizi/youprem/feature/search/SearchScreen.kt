@@ -42,8 +42,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -77,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.jeizi.youprem.core.design.AmoledBlack
+import com.jeizi.youprem.core.design.BorderSubtle
 import com.jeizi.youprem.core.design.ElevatedSurface
 import com.jeizi.youprem.core.design.FloatingSurface
 import com.jeizi.youprem.core.design.Formatters
@@ -550,12 +553,22 @@ fun SearchScreen(
                     ) {
                         items(
                             items = state.results,
-                            key = { "search_${it.url}" }
+                            key = { "search_${it.id.ifBlank { it.url }}" }
                         ) { video ->
                             SearchResultRow(
                                 video = video,
                                 onClick = { onVideoSelected(video) }
                             )
+                        }
+
+                        if (state.hasMoreResults) {
+                            item(key = "search_load_more") {
+                                SearchLoadMoreFooter(
+                                    isLoadingMore = state.isLoadingMore,
+                                    errorMessage = state.loadMoreError,
+                                    onLoadMore = viewModel::loadMoreResults
+                                )
+                            }
                         }
                     }
                 }
@@ -596,6 +609,79 @@ fun SearchScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun SearchLoadMoreFooter(
+    isLoadingMore: Boolean,
+    errorMessage: String?,
+    onLoadMore: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (!errorMessage.isNullOrBlank() && !isLoadingMore) {
+            Text(
+                text = errorMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .height(44.dp)
+                .clip(RoundedCornerShape(50))
+                .background(FloatingSurface)
+                .border(1.dp, BorderSubtle, RoundedCornerShape(50))
+                .clickable(enabled = !isLoadingMore, onClick = onLoadMore)
+                .padding(horizontal = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (isLoadingMore) {
+                CircularProgressIndicator(
+                    color = PlayerLavender,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else if (!errorMessage.isNullOrBlank()) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    tint = PlayerLavender,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Retry",
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
+                    color = PlayerLavender,
+                    fontWeight = FontWeight.SemiBold
+                )
+            } else {
+                Text(
+                    text = "Load More Results",
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
+                    color = PlayerLavender,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = PlayerLavender,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
     }
 }
 

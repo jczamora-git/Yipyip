@@ -34,8 +34,11 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,10 +81,16 @@ import com.jeizi.youprem.core.design.TextMuted
 import com.jeizi.youprem.core.design.TextPrimary
 import com.jeizi.youprem.core.design.TextSecondary
 import com.jeizi.youprem.core.design.YipyipAppInfo
-import com.jeizi.youprem.core.design.YipyipLogo
+import com.jeizi.youprem.core.design.YipyipInfoSheetScaffold
+import com.jeizi.youprem.core.design.YipyipSheetCard
+import com.jeizi.youprem.core.design.YipyipSheetHeader
+import com.jeizi.youprem.core.design.YipyipSheetSecondaryButton
 import com.jeizi.youprem.data.local.PlaybackPreferencesStore
 import com.jeizi.youprem.data.local.SearchHistoryStore
 import com.jeizi.youprem.data.local.WatchHistoryStore
+import com.jeizi.youprem.feature.updates.AppVersionBottomSheet
+import com.jeizi.youprem.feature.updates.InstalledAppVersion
+import com.jeizi.youprem.feature.updates.UpdateState
 
 private val DestructiveActionColor = Color(0xFFFF6B7A)
 
@@ -91,6 +100,20 @@ fun AppSettingsScreen(
     watchHistoryStore: WatchHistoryStore?,
     searchHistoryStore: SearchHistoryStore?,
     playbackPreferencesStore: PlaybackPreferencesStore? = null,
+    isPipSupported: Boolean = false,
+    isPipDeviceFeaturePresent: Boolean = true,
+    isSystemPipPermissionAllowed: Boolean = true,
+    onManagePipPermission: () -> Unit = {},
+    installedVersion: InstalledAppVersion = InstalledAppVersion(
+        versionName = YipyipAppInfo.VERSION_NAME,
+        versionCode = YipyipAppInfo.VERSION_CODE.toLong(),
+        packageName = YipyipAppInfo.APPLICATION_ID,
+        isDebugSigned = false
+    ),
+    updateState: UpdateState = UpdateState.Idle,
+    isUpdateSheetVisible: Boolean = false,
+    onCheckForUpdates: () -> Unit = {},
+    onViewAvailableUpdate: () -> Unit = {},
     onOpenPlayerGuide: () -> Unit = {},
     onOpenExploreYipyip: () -> Unit = {},
     onReplayIntro: () -> Unit = {},
@@ -100,9 +123,13 @@ fun AppSettingsScreen(
     val backgroundPlaybackEnabled by (playbackPreferencesStore?.backgroundPlaybackEnabled
         ?: remember { kotlinx.coroutines.flow.MutableStateFlow(true) })
         .collectAsStateWithLifecycle()
+    val pipEnabled by (playbackPreferencesStore?.pipEnabled
+        ?: remember { kotlinx.coroutines.flow.MutableStateFlow(true) })
+        .collectAsStateWithLifecycle()
 
     var confirmClearWatchHistory by remember { mutableStateOf(false) }
     var confirmClearSearchHistory by remember { mutableStateOf(false) }
+    var showAppVersionSheet by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -188,6 +215,149 @@ fun AppSettingsScreen(
                         )
                     }
                 }
+
+                item {
+                    val pipSubtitle = when {
+                        !isPipDeviceFeaturePresent -> "Picture-in-Picture is not supported on this device."
+                        !isPipSupported -> "Available in the installed Yipyip app."
+                        !isSystemPipPermissionAllowed -> "Allow PiP in Android Settings to use floating video."
+                        else -> "Keep videos in a floating window."
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(FloatingSurface)
+                            .clickable(enabled = isPipSupported) {
+                                playbackPreferencesStore.setPipEnabled(!pipEnabled)
+                            }
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = "Picture-in-Picture",
+                            tint = if (isPipSupported) PlayerLavender else TextMuted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Picture-in-Picture",
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                                color = if (isPipSupported) TextPrimary else TextSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = pipSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isPipSupported) TextSecondary else TextMuted
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Switch(
+                            checked = isPipSupported && pipEnabled,
+                            enabled = isPipSupported,
+                            onCheckedChange = { playbackPreferencesStore.setPipEnabled(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = AmoledBlack,
+                                checkedTrackColor = PlayerLavender,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = SheetSurface,
+                                disabledCheckedThumbColor = TextMuted,
+                                disabledCheckedTrackColor = SheetSurface,
+                                disabledUncheckedThumbColor = TextMuted,
+                                disabledUncheckedTrackColor = SheetSurface
+                            )
+                        )
+                    }
+                }
+
+                item {
+                    val manageSubtitle = when {
+                        !isPipDeviceFeaturePresent -> "Picture-in-Picture is not supported on this device."
+                        !isPipSupported -> "Available in the installed Yipyip app."
+                        !isSystemPipPermissionAllowed -> "System PiP access is currently off · tap to allow"
+                        else -> "Manage Android Picture-in-Picture access"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(FloatingSurface)
+                            .clickable(enabled = isPipSupported, onClick = onManagePipPermission)
+                            .padding(horizontal = 18.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = "Manage PiP Permission",
+                            tint = if (isPipSupported) PlayerLavender else TextMuted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Manage PiP Permission",
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                                color = if (isPipSupported) TextPrimary else TextSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = manageSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isPipSupported) TextSecondary else TextMuted
+                            )
+                        }
+                        if (isPipSupported) {
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // APP UPDATES
+            item {
+                SettingsSectionHeader("APP UPDATES", topPadding = 14.dp)
+            }
+
+            item {
+                val updateSubtitle = when (updateState) {
+                    UpdateState.Idle -> "Get the latest version from GitHub"
+                    UpdateState.Checking -> "Checking GitHub Releases..."
+                    is UpdateState.UpToDate -> "You're on the latest version"
+                    is UpdateState.NoPublishedUpdates -> "No published updates available"
+                    is UpdateState.CheckFailed -> updateState.message
+                    is UpdateState.UpdateAvailable -> "Update available: ${updateState.release.version}"
+                    is UpdateState.Downloading -> "Downloading update..."
+                    is UpdateState.DownloadFailed -> "Download failed · tap to retry"
+                    is UpdateState.Downloaded -> "Verifying update..."
+                    is UpdateState.ValidationFailed -> updateState.message
+                    is UpdateState.ReadyToInstall -> "Ready to install ${updateState.release.version}"
+                    is UpdateState.InstallPermissionRequired -> "Permission needed to install update"
+                }
+                SettingsRowItem(
+                    icon = Icons.Outlined.Refresh,
+                    title = "Check for Updates",
+                    subtitle = updateSubtitle,
+                    onClick = onCheckForUpdates
+                )
+            }
+
+            item {
+                SettingsRowItem(
+                    icon = Icons.Outlined.Info,
+                    title = "Current Version",
+                    subtitle = "Yipyip v${installedVersion.versionName}",
+                    onClick = { showAppVersionSheet = true }
+                )
             }
 
             // B. HELP & GUIDES
@@ -252,7 +422,7 @@ fun AppSettingsScreen(
             item {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Yipyip · v${YipyipAppInfo.VERSION_NAME}",
+                    text = "Yipyip · v${installedVersion.versionName}",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = TextMuted,
                     textAlign = TextAlign.Center,
@@ -260,6 +430,19 @@ fun AppSettingsScreen(
                 )
             }
         }
+    }
+
+    if (showAppVersionSheet && !isUpdateSheetVisible) {
+        AppVersionBottomSheet(
+            installedVersion = installedVersion,
+            updateState = updateState,
+            onCheckForUpdates = onCheckForUpdates,
+            onViewAvailableUpdate = {
+                showAppVersionSheet = false
+                onViewAvailableUpdate()
+            },
+            onDismiss = { showAppVersionSheet = false }
+        )
     }
 
     if (confirmClearWatchHistory) {
@@ -300,7 +483,6 @@ fun AboutYipyipBottomSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun openRepository() {
         runCatching {
@@ -309,93 +491,70 @@ fun AboutYipyipBottomSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color(0xFF101014),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Centered Brand Header
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                YipyipLogo(
-                    color = PlayerLavender,
-                    contentDescription = "Yipyip",
-                    modifier = Modifier.size(48.dp)
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "About Yipyip",
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = 24.sp,
-                        letterSpacing = (-0.5).sp
-                    ),
-                    color = TextPrimary,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "Watch your way.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = PlayerLavender,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Yipyip · Version ${YipyipAppInfo.VERSION_NAME}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                    color = PlayerLavender,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(AccentTint)
-                        .padding(horizontal = 14.dp, vertical = 5.dp)
-                )
-            }
+    YipyipInfoSheetScaffold(onDismissRequest = onDismiss) {
+        YipyipSheetHeader(
+            title = "About Yipyip",
+            subtitle = "Watch your way.",
+            subtitleColor = PlayerLavender,
+            badgeText = "Yipyip · Version ${YipyipAppInfo.VERSION_NAME}"
+        )
 
-            // Short Application Description
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(FloatingSurface)
-                    .padding(16.dp)
-            ) {
-                Text(
-                    text = "A personalized, local-first video experience built around the creators and content you love.",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp
-                    ),
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+        // Short Application Description
+        YipyipSheetCard(horizontalPadding = 16, verticalPadding = 16) {
+            Text(
+                text = "A personalized, local-first video experience built around the creators and content you love.",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp
+                ),
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
-            // Developer Credit
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(FloatingSurface)
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+        // Developer Credit
+        YipyipSheetCard {
+            Text(
+                text = "DEVELOPED BY",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    letterSpacing = 1.3.sp
+                ),
+                color = PlayerLavender,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Jeizi Productions",
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.5.sp),
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        // Yipyip on GitHub
+        SettingsRowItem(
+            icon = Icons.Outlined.OpenInNew,
+            title = "Yipyip on GitHub",
+            subtitle = "Explore the project repository",
+            onClick = ::openRepository
+        )
+
+        // Mochy Music Inspiration Credit
+        YipyipSheetCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Icon(
+                    imageVector = Icons.Outlined.FavoriteBorder,
+                    contentDescription = null,
+                    tint = PlayerLavender,
+                    modifier = Modifier.size(14.dp)
+                )
                 Text(
-                    text = "DEVELOPED BY",
+                    text = "INSPIRED BY",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.5.sp,
                         letterSpacing = 1.3.sp
@@ -403,107 +562,49 @@ fun AboutYipyipBottomSheet(
                     color = PlayerLavender,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Jeizi Productions",
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.5.sp),
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold
-                )
             }
-
-            // Yipyip on GitHub
-            SettingsRowItem(
-                icon = Icons.Outlined.OpenInNew,
-                title = "Yipyip on GitHub",
-                subtitle = "Explore the project repository",
-                onClick = ::openRepository
-            )
-
-            // Mochy Music Inspiration Credit
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(FloatingSurface)
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FavoriteBorder,
-                        contentDescription = null,
-                        tint = PlayerLavender,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "INSPIRED BY",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            letterSpacing = 1.3.sp
-                        ),
-                        color = PlayerLavender,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Mochy Music",
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "Mochy Music's design and user experience helped inspire the creation of Yipyip. Made with appreciation for its creators.",
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                    color = TextSecondary
-                )
-            }
-
-            // Open-Source Licenses
-            SettingsRowItem(
-                icon = Icons.Outlined.Code,
-                title = "Open-Source Licenses",
-                subtitle = "Libraries and acknowledgments",
-                onClick = {
-                    onDismiss()
-                    onOpenLicenses()
-                }
-            )
-
-            // Disclaimer
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Yipyip is an independent application and is not affiliated with YouTube, Google, or Mochy Music.",
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 17.sp),
-                color = TextMuted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                text = "Mochy Music",
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold
             )
-
-            // Neutral elevated Done button
-            Button(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ElevatedSurface,
-                    contentColor = TextPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-            ) {
-                Text(
-                    text = "Done",
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "Mochy Music's design and user experience helped inspire the creation of Yipyip. Made with appreciation for its creators.",
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                color = TextSecondary
+            )
         }
+
+        // Open-Source Licenses
+        SettingsRowItem(
+            icon = Icons.Outlined.Code,
+            title = "Open-Source Licenses",
+            subtitle = "Libraries and acknowledgments",
+            onClick = {
+                onDismiss()
+                onOpenLicenses()
+            }
+        )
+
+        // Disclaimer
+        Text(
+            text = "Yipyip is an independent application and is not affiliated with YouTube, Google, or Mochy Music.",
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 17.sp),
+            color = TextMuted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+
+        // Unified neutral Done button
+        YipyipSheetSecondaryButton(
+            label = "Done",
+            onClick = onDismiss
+        )
     }
 }
 

@@ -71,6 +71,9 @@ import com.jeizi.youprem.feature.search.SearchViewModel
 import com.jeizi.youprem.feature.trending.TrendingRepository
 import com.jeizi.youprem.feature.trending.TrendingScreen
 import com.jeizi.youprem.feature.trending.TrendingViewModel
+import com.jeizi.youprem.feature.updates.UpdateBottomSheet
+import com.jeizi.youprem.feature.updates.UpdateState
+import com.jeizi.youprem.feature.updates.UpdateViewModel
 import com.jeizi.youprem.feature.watch.WatchScreen
 import com.jeizi.youprem.feature.watch.WatchViewModel
 import com.jeizi.youprem.feature.youprem.AppSettingsScreen
@@ -83,6 +86,10 @@ import com.jeizi.youprem.feature.youprem.WatchInsightsViewModel
 import com.jeizi.youprem.feature.youprem.YourYouPremScreen
 import com.jeizi.youprem.player.controller.StreamSelector
 import com.jeizi.youprem.player.controller.YouPremPlayerController
+import com.jeizi.youprem.player.pip.PipCapabilities
+import com.jeizi.youprem.player.pip.PipEligibility
+import com.jeizi.youprem.player.pip.PipEligibilityInput
+import com.jeizi.youprem.player.pip.PipHostState
 import com.jeizi.youprem.player.service.YouPremPlaybackService
 
 private const val SESSION_TAG = "YouPremPlayer"
@@ -161,7 +168,12 @@ class PlaybackSessionViewModel : ViewModel() {
 }
 
 @Composable
-fun YouPremNavHost(repository: ExtractorRepository) {
+fun YouPremNavHost(
+    repository: ExtractorRepository,
+    isInPipMode: Boolean = false,
+    onUpdatePipState: (PipHostState) -> Unit = {},
+    onRequestEnterPip: () -> Boolean = { false }
+) {
     val navController = rememberNavController()
     val context = LocalContext.current
     val app = context.applicationContext as? YouPremApplication
@@ -172,6 +184,13 @@ fun YouPremNavHost(repository: ExtractorRepository) {
     val interestStore = app?.interestPreferencesStore
     val followingStore = app?.followingStore
     val playbackPrefsStore = app?.playbackPreferencesStore
+    val updateRepository = app?.updateRepository
+    val updatePrefsStore = app?.updatePreferencesStore
+    val updateViewModel: UpdateViewModel? = if (updateRepository != null && updatePrefsStore != null) {
+        viewModel(factory = UpdateViewModel.Factory(updateRepository, updatePrefsStore))
+    } else {
+        null
+    }
     var scrollLibraryToHistory by remember { mutableStateOf(false) }
     val sessionViewModel: PlaybackSessionViewModel = viewModel()
 
@@ -197,6 +216,7 @@ fun YouPremNavHost(repository: ExtractorRepository) {
             interestPreferencesStore = interestStore,
             followingStore = followingStore,
             watchHistoryStore = watchHistoryStore,
+            searchHistoryStore = searchHistoryStore,
             trendingRepository = trendingRepository
         )
     )
@@ -218,6 +238,60 @@ fun YouPremNavHost(repository: ExtractorRepository) {
     val backgroundPlaybackEnabled by (playbackPrefsStore?.backgroundPlaybackEnabled
         ?: remember { MutableStateFlow(true) })
         .collectAsState()
+    val pipEnabled by (playbackPrefsStore?.pipEnabled
+        ?: remember { MutableStateFlow(true) })
+        .collectAsState()
+    val pipCapability = remember(context) { PipCapabilities.detect(context) }
+    var isSystemPipAllowed by remember(context) {
+        mutableStateOf(PipCapabilities.isSystemPipPermissionAllowed(context))
+    }
+    val pipInput = PipEligibilityInput(
+        isHostPipSupported = pipCapability.isSupported && isSystemPipAllowed,
+        isPipEnabledByUser = pipEnabled,
+        isOnWatchScreen = isOnWatchRoute,
+        hasActiveMedia = playerState.hasActiveMedia,
+        isPlaying = playerState.isPlaying,
+        hasVideoFrame = playerState.hasRenderedFirstFrame,
+        isAudioOnly = false,
+        hasError = playerState.errorMessage != null,
+        isEnded = playerState.isEnded,
+        isInPipMode = isInPipMode,
+        isOnboarding = isOnOnboardingRoute
+    )
+    val canEnterPipManually = PipEligibility.canEnterPipManually(pipInput)
+    val canAutoEnterPip = PipEligibility.canAutoEnterPip(pipInput)
+    val (pipRatioNum, pipRatioDen) = remember(playerState.videoAspectRatio) {
+        PipEligibility.computeClampedAspectRatio(playerState.videoAspectRatio)
+    }
+    val pipHostState = remember(canAutoEnterPip, pipRatioNum, pipRatioDen) {
+        PipHostState(
+            canAutoEnter = canAutoEnterPip,
+            aspectRatioNumerator = pipRatioNum,
+            aspectRatioDenominator = pipRatioDen
+        )
+    }
+    LaunchedEffect(pipHostState) {
+        onUpdatePipState(pipHostState)
+    }
+    val updateState by (updateViewModel?.state
+        ?: remember { MutableStateFlow<UpdateState>(UpdateState.Idle) })
+        .collectAsState()
+    val showUpdateSheet by (updateViewModel?.isSheetVisible
+        ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+
+    // Lightweight automatic update check (rate-limited to once every 24 hours).
+    LaunchedEffect(updateViewModel) {
+        updateViewModel?.performAutomaticCheckIfDue(context)
+    }
+
+    // Only present queued automatic update prompts on Discover (never during onboarding,
+    // fullscreen playback, or over other destinations' modals).
+    LaunchedEffect(currentRoute, updateState) {
+        if (currentRoute == TopLevelDestination.DISCOVER.route) {
+            updateViewModel?.tryPresentQueuedPrompt()
+        }
+    }
 
     // Start the native foreground playback service while Yipyip is foregrounded and media is active
     // so Android 14+ foreground-service start restrictions are always satisfied.
@@ -233,27 +307,39 @@ fun YouPremNavHost(repository: ExtractorRepository) {
     val appLifecycleOwner = LocalLifecycleOwner.current
     val hostActivity = remember(context) { context.findHostActivity() }
     var pausedDueToBackgroundSetting by remember { mutableStateOf(false) }
-    DisposableEffect(appLifecycleOwner, activeController, hostActivity, backgroundPlaybackEnabled) {
+    DisposableEffect(appLifecycleOwner, activeController, hostActivity, backgroundPlaybackEnabled, isInPipMode, canAutoEnterPip) {
         val controller = activeController
         val observer = LifecycleEventObserver { _, event ->
             val active = controller ?: return@LifecycleEventObserver
             val changingConfig = hostActivity?.isChangingConfigurations == true
+            val inPipOrEntering = isInPipMode ||
+                hostActivity?.isInPictureInPictureMode == true ||
+                canAutoEnterPip
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> if (!changingConfig) {
-                    val allowBackground = backgroundPlaybackEnabled &&
-                        active.uiState.value.hasActiveMedia &&
-                        (active.player.isPlaying || active.player.playWhenReady)
-                    if (allowBackground) {
+                    if (inPipOrEntering) {
                         pausedDueToBackgroundSetting = false
                         active.flushHistoryForBackground()
-                    } else if (!backgroundPlaybackEnabled) {
-                        pausedDueToBackgroundSetting = true
-                        active.onPauseLifecycle()
+                    } else {
+                        val allowBackground = backgroundPlaybackEnabled &&
+                            active.uiState.value.hasActiveMedia &&
+                            (active.player.isPlaying || active.player.playWhenReady)
+                        if (allowBackground) {
+                            pausedDueToBackgroundSetting = false
+                            active.flushHistoryForBackground()
+                        } else if (!backgroundPlaybackEnabled) {
+                            pausedDueToBackgroundSetting = true
+                            active.onPauseLifecycle()
+                        }
                     }
                 }
-                Lifecycle.Event.ON_RESUME -> if (!changingConfig && pausedDueToBackgroundSetting) {
-                    pausedDueToBackgroundSetting = false
-                    active.onResumeLifecycle()
+                Lifecycle.Event.ON_RESUME -> {
+                    isSystemPipAllowed = PipCapabilities.isSystemPipPermissionAllowed(context)
+                    updateViewModel?.recheckInstallPermissionAndProceed(context)
+                    if (!changingConfig && pausedDueToBackgroundSetting) {
+                        pausedDueToBackgroundSetting = false
+                        active.onResumeLifecycle()
+                    }
                 }
                 else -> Unit
             }
@@ -453,10 +539,41 @@ fun YouPremNavHost(repository: ExtractorRepository) {
             }
 
             composable(Routes.APP_SETTINGS) {
+                val installedVersion = remember(context, updateRepository) {
+                    updateRepository?.getInstalledVersion(context)
+                        ?: com.jeizi.youprem.feature.updates.InstalledAppVersion(
+                            versionName = com.jeizi.youprem.core.design.YipyipAppInfo.VERSION_NAME,
+                            versionCode = com.jeizi.youprem.core.design.YipyipAppInfo.VERSION_CODE.toLong(),
+                            packageName = context.packageName,
+                            isDebugSigned = false
+                        )
+                }
                 AppSettingsScreen(
                     watchHistoryStore = watchHistoryStore,
                     searchHistoryStore = searchHistoryStore,
                     playbackPreferencesStore = playbackPrefsStore,
+                    isPipSupported = pipCapability.isSupported,
+                    isPipDeviceFeaturePresent = pipCapability.hasSystemFeature,
+                    isSystemPipPermissionAllowed = isSystemPipAllowed,
+                    onManagePipPermission = { PipCapabilities.openPipSettings(context) },
+                    installedVersion = installedVersion,
+                    updateState = updateState,
+                    isUpdateSheetVisible = showUpdateSheet,
+                    onCheckForUpdates = {
+                        val vm = updateViewModel ?: return@AppSettingsScreen
+                        if (updateState is UpdateState.UpdateAvailable ||
+                            updateState is UpdateState.Downloading ||
+                            updateState is UpdateState.ReadyToInstall ||
+                            updateState is UpdateState.InstallPermissionRequired
+                        ) {
+                            vm.openSheetForCurrentUpdate()
+                        } else {
+                            vm.checkForUpdates(context = context, manual = true)
+                        }
+                    },
+                    onViewAvailableUpdate = {
+                        updateViewModel?.openSheetForCurrentUpdate()
+                    },
                     onOpenPlayerGuide = {
                         navController.navigate(Routes.PLAYER_GUIDE) { launchSingleTop = true }
                     },
@@ -693,7 +810,10 @@ fun YouPremNavHost(repository: ExtractorRepository) {
                         navController.navigate(Routes.channel(channelUrl)) {
                             launchSingleTop = true
                         }
-                    }
+                    },
+                    isInPipMode = isInPipMode,
+                    canEnterPip = canEnterPipManually,
+                    onEnterPip = { onRequestEnterPip() }
                 )
             }
         }
@@ -703,7 +823,7 @@ fun YouPremNavHost(repository: ExtractorRepository) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             YouPremMiniPlayer(
-                visible = showMiniPlayer,
+                visible = showMiniPlayer && !isInPipMode,
                 controller = activeController,
                 playerState = playerState,
                 onTapBody = {
@@ -730,7 +850,7 @@ fun YouPremNavHost(repository: ExtractorRepository) {
             )
 
             AnimatedVisibility(
-                visible = showFloatingDock,
+                visible = showFloatingDock && !isInPipMode,
                 enter = fadeIn(tween(180)) + slideInVertically(initialOffsetY = { it / 2 }, animationSpec = tween(220)),
                 exit = fadeOut(tween(140)) + slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(180))
             ) {
@@ -739,6 +859,18 @@ fun YouPremNavHost(repository: ExtractorRepository) {
                     onDestinationSelected = ::navigateToTopLevel
                 )
             }
+        }
+
+        if (showUpdateSheet && updateViewModel != null) {
+            UpdateBottomSheet(
+                state = updateState,
+                onDownload = { updateViewModel.startDownload(context) },
+                onCancelDownload = { updateViewModel.cancelDownload(context) },
+                onRetryDownload = { updateViewModel.startDownload(context) },
+                onInstall = { updateViewModel.installUpdate(context) },
+                onOpenInstallSettings = { updateViewModel.openUnknownSourcesSettings(context) },
+                onDismiss = { updateViewModel.dismissSheet() }
+            )
         }
     }
 }

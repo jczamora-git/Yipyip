@@ -58,6 +58,8 @@ data class DiscoverUiState(
     val fromYourCreators: List<VideoSummary> = emptyList(),
     val interestShelves: List<DiscoverShelfUiModel> = emptyList(),
     val continueWatching: List<WatchHistoryEntry> = emptyList(),
+    val becauseYouWatched: List<VideoSummary> = emptyList(),
+    val inspiredBySearches: List<VideoSummary> = emptyList(),
     val trendingVideos: List<VideoSummary> = emptyList(),
     val errorMessage: String? = null,
     val refreshErrorMessage: String? = null,
@@ -69,5 +71,7 @@ data class DiscoverUiState(
             fromYourCreators.isNotEmpty() ||
             interestShelves.any { it.videos.isNotEmpty() } ||
             continueWatching.isNotEmpty() ||
+            becauseYouWatched.isNotEmpty() ||
+            inspiredBySearches.isNotEmpty() ||
             trendingVideos.isNotEmpty()
 }

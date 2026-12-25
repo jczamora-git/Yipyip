@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -143,6 +144,9 @@ fun PlayerScreen(
     isFullscreenOverride: Boolean? = null,
     onFullscreenChange: ((Boolean) -> Unit)? = null,
     manageLifecycleRelease: Boolean = true,
+    isInPipMode: Boolean = false,
+    canEnterPip: Boolean = false,
+    onEnterPip: () -> Unit = {},
     onSelectRelatedVideo: (VideoSummary) -> Unit = {},
     onLeavePlayer: () -> Unit = {},
     onBack: () -> Unit,
@@ -1068,8 +1072,9 @@ fun PlayerScreen(
                 .padding(end = 40.dp)
         )
 
-        // Main controls overlay (hidden during initial load, when locked, errored, panel open, or temp 2x hold).
-        val showControls = controlsVisible &&
+        // Main controls overlay (hidden in PiP, during initial load, when locked, errored, panel open, or temp 2x hold).
+        val showControls = !isInPipMode &&
+            controlsVisible &&
             !isInitialLoading &&
             !isLocked &&
             !playerGuideVisible &&
@@ -1140,6 +1145,21 @@ fun PlayerScreen(
                             )
                         }
                         Spacer(modifier = Modifier.weight(1f))
+                        if (canEnterPip) {
+                            IconButton(
+                                onClick = {
+                                    onEnterPip()
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PictureInPictureAlt,
+                                    contentDescription = "Enter Picture-in-Picture",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 activePanel = PlayerPanelType.SETTINGS
@@ -1344,6 +1364,19 @@ fun PlayerScreen(
                         }
                     }
                     if (isFullscreen) {
+                        if (canEnterPip) {
+                            IconButton(
+                                onClick = onEnterPip,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PictureInPictureAlt,
+                                    contentDescription = "Enter Picture-in-Picture",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = ::openPlayerGuide,
                             modifier = Modifier.size(48.dp)
@@ -1608,7 +1641,8 @@ fun PlayerScreen(
         }
 
         // Thin read-only progress bar along bottom edge when portrait controls are hidden.
-        val showPortraitEdgeProgress = !isFullscreen &&
+        val showPortraitEdgeProgress = !isInPipMode &&
+            !isFullscreen &&
             !showControls &&
             !isInitialLoading &&
             state.errorMessage == null &&
@@ -1633,7 +1667,7 @@ fun PlayerScreen(
         }
 
         // Top-center 2x speed boost / drag-to-lock / locked pill / drag-to-unlock / restored confirmation.
-        if (!isLocked && activePanel == null) {
+        if (!isInPipMode && !isLocked && activePanel == null) {
             SpeedBoostIndicator(
                 boostState = state.speedBoostState,
                 dragProgress = speedLockDragProgress,
@@ -1654,7 +1688,7 @@ fun PlayerScreen(
 
         // Minimal unlock affordance when player touch lock is enabled.
         AnimatedVisibility(
-            visible = isLocked,
+            visible = isLocked && !isInPipMode,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(180)),
             modifier = Modifier
@@ -1672,16 +1706,47 @@ fun PlayerScreen(
             )
         }
 
-        // Playback error overlay
-        if (state.errorMessage != null) {
+        // Playback error overlay (hidden when Settings/Quality panel is open so users can switch quality)
+        if (state.errorMessage != null && activePanel == null && !isInPipMode) {
             PlayerErrorOverlay(
+                title = state.qualityErrorTitle,
                 message = state.errorMessage.orEmpty(),
                 debugDiagnostic = state.debugDiagnostic,
                 onRetry = controller::retry,
+                onTryAuto = { controller.selectAutoQuality() },
+                onChangeQuality = {
+                    activePanel = PlayerPanelType.SETTINGS
+                    registerInteraction()
+                },
                 onBack = onBack,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 24.dp)
+            )
+        }
+
+        // Transient nonblocking feedback banner after automatic quality recovery.
+        AnimatedVisibility(
+            visible = !isInPipMode && state.qualityRecoveryMessage != null && state.errorMessage == null && activePanel == null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(200)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .then(safeInsetsModifier)
+                .padding(top = 14.dp, start = 20.dp, end = 20.dp)
+        ) {
+            Text(
+                text = state.qualityRecoveryMessage.orEmpty(),
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .clickable(onClick = controller::clearQualityRecoveryMessage)
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
             )
         }
 
@@ -1761,11 +1826,15 @@ fun PlayerScreen(
             isFullscreen = isFullscreen,
             details = state.availableDetails,
             selectedVideoUrl = state.selectedVideoUrl,
+            isAutoQualityMode = state.isAutoQualityMode,
             selectedAudioUrl = state.selectedAudioUrl,
             selectedSubtitle = state.selectedSubtitle,
             currentSpeed = state.basePlaybackSpeed,
-            onApply = { video, audio, subtitleChanged, subtitle, speed ->
-                video?.let { controller.selectQuality(it) }
+            onApply = { video, selectAuto, audio, subtitleChanged, subtitle, speed ->
+                when {
+                    selectAuto -> controller.selectAutoQuality()
+                    video != null -> controller.selectQuality(video)
+                }
                 audio?.let { controller.selectAudio(it) }
                 if (subtitleChanged) {
                     controller.selectSubtitle(subtitle)
